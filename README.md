@@ -1,0 +1,193 @@
+# Deco X55 Dashboard
+
+A self-hosted web dashboard for TP-Link Deco mesh Wi‑Fi systems — a UniFi-style interface for a router that can otherwise only be managed from the phone app. It runs as a single Docker container on your own server and talks directly to the Deco's local API. No cloud service, no extra account, no telemetry.
+
+![Dashboard in dark mode](docs/dashboard-dark.jpg)
+
+> [!WARNING]
+> **Unofficial software — use at your own risk.**
+> This project is **not affiliated with, endorsed by, or supported by TP-Link**. "TP-Link" and "Deco" are trademarks of their respective owners.
+> It was **written with an AI coding assistant** and has had limited testing on real hardware, so it **may contain bugs**. It talks to an undocumented router API and can change your network configuration (Wi‑Fi settings, reboots).
+> The software is provided "as is", without warranty of any kind. **The author accepts no responsibility** for any damage, data loss, misconfiguration, lock-out, downtime or other consequence of using it. You are solely responsible for what you do with it. See the full [disclaimer](#disclaimer).
+
+## Features
+
+- **Dashboard** — Internet status and latency, online clients, Deco nodes (with a firmware-update notice), live throughput, mesh topology, busiest Decos and clients, CPU/memory, clients per band and recent events.
+- **Clients** — searchable, sortable table with filters (Wi‑Fi / wired / guest / offline), estimated traffic per client and a detail panel (IP, MAC, band, which Deco it is connected to).
+- **Devices** — every Deco with model, firmware, IP, backhaul, signal, throughput and a per-node reboot.
+- **Wi‑Fi** — turn the 2.4 / 5 GHz bands on and off, enable the guest network, change SSID and password.
+- **Internet** — connection quality over time (latency and failed probes), WAN details (connection type, IP, gateway, DNS) and LAN.
+- **Activity** — network events (clients joining/leaving, Decos or the Internet going down and coming back) and the router's own system log.
+- **System** — language, theme, refresh interval, reboot the whole network, and a raw **API console** for sending encrypted requests to the Deco.
+- **Command palette** (`⌘K` / `Ctrl+K`) to jump to pages, clients and actions.
+- Light and dark themes, **English and Portuguese (PT)**, responsive layout.
+- **Demo mode** — type `demo` as the router address to explore the UI with fake data, no router needed.
+
+![Clients page in light mode](docs/clients-light.jpg)
+
+Latency, events and per-client traffic are computed by the dashboard server from consecutive readings, because the Deco has no API for them. They live in memory and start over when the container restarts.
+
+## Compatibility and status
+
+- Developed against a **TP-Link Deco X55**. Other Deco models that expose the same local web interface (`https://<router>/webpages/`) may work, but none have been tested.
+- **Verified on real hardware:** sign-in and the read-only views (nodes, clients, WAN, Wi‑Fi settings, CPU/memory).
+- **Not yet verified on real hardware:** Wi‑Fi changes, reboot, the router log view and the firmware-update notice. They follow the protocol used by the Deco's own web UI, but treat them as experimental.
+- The Deco's local API is undocumented and can change with any firmware update.
+
+## Requirements
+
+- A TP-Link Deco network and the **password of the TP-Link ID that owns it** (the one you use in the Deco app).
+- A machine on the same network as the main Deco (a home server, NAS, Raspberry Pi…) with [Docker](https://docs.docker.com/get-docker/) and Docker Compose — or Node.js 22+ if you prefer to run it without Docker.
+
+## Install with Docker (recommended)
+
+```bash
+git clone https://github.com/PedroGrilo/deco-x55-dashboard.git
+```
+
+```bash
+cd deco-x55-dashboard
+```
+
+```bash
+docker compose up -d --build
+```
+
+Then:
+
+1. Open `http://<server-ip>:8080` in a browser.
+2. Check the router address. It defaults to `192.168.1.254`; use the IP of your **main** Deco (the app shows it under the Deco's details).
+3. Sign in with your TP-Link ID password.
+
+To change the default router address or any other option, edit the `environment:` block in [`docker-compose.yml`](docker-compose.yml) and run `docker compose up -d` again.
+
+### Updating
+
+```bash
+git pull
+```
+
+```bash
+docker compose up -d --build
+```
+
+### Uninstalling
+
+```bash
+docker compose down --rmi all
+```
+
+Nothing is stored outside the container, so there is no data to clean up.
+
+## Install without Docker
+
+Requires Node.js 22 or newer.
+
+```bash
+git clone https://github.com/PedroGrilo/deco-x55-dashboard.git
+```
+
+```bash
+cd deco-x55-dashboard
+```
+
+```bash
+npm ci
+```
+
+```bash
+npm run build
+```
+
+```bash
+DECO_HOST=192.168.1.254 npm start
+```
+
+The dashboard is then served on `http://localhost:8080`.
+
+## Configuration
+
+All options are environment variables.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `DECO_HOST` | `192.168.1.254` | Address of the main Deco. Pre-filled on the login screen; each user can change it there. |
+| `PORT` | `8080` | HTTP port of the dashboard. |
+| `SESSION_TTL_HOURS` | `12` | Hours of inactivity before a session expires. |
+| `ALLOW_DEMO` | `true` | Allow demo mode (router address `demo`). |
+| `LATENCY_TARGETS` | `1.1.1.1:443,8.8.8.8:443` | `host:port` targets used to measure latency. Empty disables the measurement. |
+| `LOCK_HOST` | `false` | Only allow connecting to `DECO_HOST`; the address field on the login screen becomes fixed. |
+| `ALLOW_RAW` | `true` | Enable the raw API console on the System page. |
+| `ALLOWED_HOSTS` | *(empty)* | Comma-separated list of accepted `Host` headers, e.g. `deco.lan,192.168.1.10:8080`. Protects against DNS rebinding. |
+| `ALLOW_PUBLIC_HOSTS` | `false` | Accept router addresses outside private network ranges. |
+| `TRUST_PROXY` | `false` | Set to `true` behind your own reverse proxy (uses `X-Forwarded-*` headers). |
+| `COOKIE_SECURE` | `false` | Mark the session cookie as `Secure`. Use it when serving over HTTPS. |
+
+## Security
+
+The dashboard has no accounts of its own: **anyone who knows the Deco password can sign in**. Keep it on your local network. **Do not expose it directly to the Internet** — use a VPN, or a reverse proxy with HTTPS and its own authentication (and set `TRUST_PROXY=true` and `COOKIE_SECURE=true`).
+
+What it does to protect itself:
+
+- **Private addresses only.** Signing in makes the server connect to the address you type, so only private ranges are accepted (10/8, 172.16/12, 192.168/16, 100.64/10 and IPv6 ULA). Loopback and link-local addresses are refused, and DNS names are resolved once and pinned.
+- **Rate limiting.** 8 sign-in attempts per IP every 5 minutes (which also keeps the Deco from locking you out), with a separate limit for heavy operations (logs, Wi‑Fi changes, reboot, console).
+- **Sessions.** `HttpOnly`, `SameSite=Strict` cookie holding a random 256-bit token, expiring on inactivity. Sessions are kept in memory only.
+- **CSRF.** State-changing requests must be same-origin and `application/json`.
+- **Headers.** Content Security Policy without inline scripts or external resources, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer`.
+- **Container.** Runs as an unprivileged user with a read-only filesystem and no capabilities.
+- **Your password.** It is held in server memory only, so the session with the router can be renewed when the Deco expires it. It is never written to disk or logged.
+
+If you only have one router, `LOCK_HOST=true` stops the login form from being used to probe other addresses on your network, and `ALLOW_RAW=false` removes the API console.
+
+Things to be aware of: the Deco uses a self-signed HTTPS certificate, which the server accepts without verification; and the CSP allows inline styles, which some of the UI libraries need.
+
+## Development
+
+```bash
+npm install
+```
+
+```bash
+npm run dev
+```
+
+This starts the API server on `:8080` and Vite on `:5173` (with `/api` proxied to the server). Sign in with `demo` to work without a router.
+
+Other scripts: `npm run typecheck`, `npm run build` (outputs `dist/` and `dist-server/`), `npm start` (serves the production build).
+
+**Stack:** React 19, Vite, Tailwind CSS v4, shadcn/ui with components and styling from [Spell UI](https://spell.sh), TanStack Query and Recharts on the frontend; Node.js and Hono on the backend.
+
+```
+server/          API server (Hono)
+  deco/          Deco protocol: crypto, transport, API mapping, demo data
+  security.ts    host validation, rate limiting, input validation
+  tracker.ts     latency probes, derived events, estimated usage
+shared/          types shared by server and frontend
+src/             React app (pages, components, i18n dictionaries)
+```
+
+## How it works
+
+The Deco exposes the same API its own local web interface uses:
+
+1. `login?form=keys` and `login?form=auth` return two RSA keys (one for the password, one for signing) and a sequence number.
+2. The server generates a random AES-128 key and IV and signs in with the RSA-encrypted password. Every request body is AES-CBC encrypted and carries an RSA signature over the AES key and IV, `md5("admin" + password)` and `sequence + body length`.
+3. After signing in, requests go to `/cgi-bin/luci/;stok=<token>/admin/...` — for example `admin/device?form=device_list`, `admin/client?form=client_list` or `admin/wireless?form=wlan`.
+
+Every browser connected to the same router shares one server-side session, because the Deco only keeps a single local admin session alive at a time. For the same reason, signing in to the Deco's own web interface while the dashboard is running may sign the dashboard out, and vice versa.
+
+## Limitations
+
+- Parental controls, QoS, client blocking and firmware updates are not available through the local API and still require the Deco app. The API console on the System page helps you explore what your firmware supports.
+- After several failed sign-ins the Deco locks the local login for a while.
+- History (traffic chart, latency, events, per-client traffic) is not persisted.
+
+## Disclaimer
+
+This is an independent, unofficial project. It is **not affiliated with, authorized, maintained, sponsored or endorsed by TP-Link** or any of its affiliates. All product and company names are trademarks or registered trademarks of their respective holders, and their use here does not imply any affiliation or endorsement.
+
+The code was **generated with the help of an AI coding assistant** and has not been independently audited. It may contain errors, security issues or behaviour that differs from what this document describes.
+
+The software is provided **"as is", without warranty of any kind**, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose and non-infringement. **In no event shall the author be liable for any claim, damages or other liability** arising from, out of, or in connection with the software or its use — including, without limitation, loss of connectivity, misconfigured or unreachable devices, account lock-outs, data loss or security incidents.
+
+**You use this software entirely at your own risk and under your own responsibility.**

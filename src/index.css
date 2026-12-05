@@ -1,0 +1,220 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+  Neutral palette borrowed from Spell UI (spell.sh) with translucent "glass" surfaces.
+  Chart and status colours are the validated data-viz slots (CVD-safe in both modes).
+*/
+:root {
+  --radius: 0.625rem;
+  --background: oklch(0.972 0.003 255);
+  --foreground: oklch(0.145 0 0);
+  --surface: oklch(0.99 0.001 255);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.2 0 0 / 6%);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.2 0 0 / 5.5%);
+  --muted-foreground: oklch(0.48 0 0);
+  --accent: oklch(0.2 0 0 / 7%);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: #dc3c3d;
+  --border: oklch(0 0 0 / 9%);
+  --input: oklch(0 0 0 / 14%);
+  --ring: #257de0;
+  --brand: #257de0;
+  --brand-foreground: #ffffff;
+  --success: #0aac23;
+  --success-ink: #006c10;
+  --warning: #fbb315;
+  --warning-ink: #7a5200;
+  --critical: #dc3c3d;
+  --critical-ink: #b52a2b;
+  --chart-1: #257de0;
+  --chart-2: #f47230;
+  --chart-3: #00b894;
+  --chart-4: #f2a600;
+  --chart-5: #ee7fac;
+  --grid: oklch(0 0 0 / 8%);
+  --glass: oklch(1 0 0 / 64%);
+  --glass-strong: oklch(1 0 0 / 84%);
+  --glass-border: oklch(0 0 0 / 8%);
+  --glass-shadow: inset 0 1px 0 oklch(1 0 0 / 80%), 0 1px 2px oklch(0 0 0 / 4%), 0 10px 28px -14px oklch(0 0 0 / 14%);
+  --ambient-1: color-mix(in oklab, #257de0 13%, transparent);
+  --ambient-2: color-mix(in oklab, #00b894 8%, transparent);
+}
+
+.dark {
+  --background: oklch(0.1149 0 0);
+  --foreground: oklch(0.985 0 0);
+  --surface: oklch(0.168 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.19 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(1 0 0 / 8%);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(1 0 0 / 6.5%);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(1 0 0 / 9%);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: #dc3c3d;
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: #338ced;
+  --brand: #338ced;
+  --brand-foreground: #ffffff;
+  --success: #0aac23;
+  --success-ink: #53c556;
+  --warning: #fbb315;
+  --warning-ink: #fbb315;
+  --critical: #dc3c3d;
+  --critical-ink: #f27c7d;
+  --chart-1: #338ced;
+  --chart-2: #e76624;
+  --chart-3: #00a888;
+  --chart-4: #d28e05;
+  --chart-5: #e24d8b;
+  --grid: oklch(1 0 0 / 9%);
+  --glass: oklch(0.215 0 0 / 55%);
+  --glass-strong: oklch(0.17 0 0 / 80%);
+  --glass-border: oklch(1 0 0 / 9%);
+  --glass-shadow: inset 0 1px 0 oklch(1 0 0 / 7%), 0 1px 2px oklch(0 0 0 / 30%), 0 14px 36px -18px oklch(0 0 0 / 70%);
+  --ambient-1: color-mix(in oklab, #338ced 17%, transparent);
+  --ambient-2: color-mix(in oklab, #00a888 9%, transparent);
+}
+
+@theme inline {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-brand: var(--brand);
+  --color-brand-foreground: var(--brand-foreground);
+  --color-success: var(--success);
+  --color-success-ink: var(--success-ink);
+  --color-warning: var(--warning);
+  --color-warning-ink: var(--warning-ink);
+  --color-critical: var(--critical);
+  --color-critical-ink: var(--critical-ink);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-grid: var(--grid);
+}
+
+/* Frosted panel: translucent fill, hairline border, soft top highlight. */
+@utility glass {
+  background-color: var(--glass);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
+  backdrop-filter: blur(22px) saturate(170%);
+}
+
+@utility glass-bar {
+  background-color: color-mix(in oklab, var(--background) 62%, transparent);
+  -webkit-backdrop-filter: blur(20px) saturate(170%);
+  backdrop-filter: blur(20px) saturate(170%);
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: "ss01";
+  }
+  /* Soft light behind everything, so the glass has something to refract. */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background:
+      radial-gradient(62rem 38rem at 8% -12%, var(--ambient-1), transparent 70%),
+      radial-gradient(48rem 34rem at 100% -6%, var(--ambient-2), transparent 70%);
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--brand) 30%, transparent);
+  }
+}
+
+/* Floating surfaces (menus, dialogs, sheets) share the stronger glass. Unlayered on purpose: beats the utilities. */
+[data-slot="popover-content"],
+[data-slot="dropdown-menu-content"],
+[data-slot="dropdown-menu-sub-content"],
+[data-slot="select-content"],
+[data-slot="dialog-content"],
+[data-slot="alert-dialog-content"],
+[data-slot="sheet-content"] {
+  background-color: var(--glass-strong);
+  border-color: var(--glass-border);
+  -webkit-backdrop-filter: blur(28px) saturate(170%);
+  backdrop-filter: blur(28px) saturate(170%);
+}
+
+[data-slot="command"] {
+  background-color: transparent;
+}
+
+[data-slot="dialog-overlay"],
+[data-slot="alert-dialog-overlay"],
+[data-slot="sheet-overlay"] {
+  background-color: oklch(0 0 0 / 38%);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --glass: var(--card);
+    --glass-strong: var(--popover);
+  }
+}

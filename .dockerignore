@@ -1,0 +1,9 @@
+node_modules
+dist
+dist-server
+.git
+*.log
+.DS_Store
+docs
+.claude
+skills-lock.json

@@ -1,0 +1,10 @@
+node_modules
+dist
+dist-server
+*.log
+.DS_Store
+.env
+
+# local agent tooling
+.claude/skills/
+skills-lock.json
