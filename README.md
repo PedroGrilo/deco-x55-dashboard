@@ -191,3 +191,7 @@ The code was **generated with the help of an AI coding assistant** and has not b
 The software is provided **"as is", without warranty of any kind**, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose and non-infringement. **In no event shall the author be liable for any claim, damages or other liability** arising from, out of, or in connection with the software or its use — including, without limitation, loss of connectivity, misconfigured or unreachable devices, account lock-outs, data loss or security incidents.
 
 **You use this software entirely at your own risk and under your own responsibility.**
+
+## License
+
+Released under the [MIT License](LICENSE).
