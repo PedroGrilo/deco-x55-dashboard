@@ -19,58 +19,16 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ConfirmAction } from "@/components/ConfirmAction"
+import { AccountForm } from "@/components/AccountForm"
 import { Spinner } from "@/components/spinner"
 
 const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const PROTOCOLS: PortProtocol[] = ["ALL", "TCP", "UDP"]
 const KEY = ["port-forwarding"]
 
 const span = (spec: string) => {
   const [a, b = a] = spec.split("-").map(Number)
   return b - a
-}
-
-/** E-mail form: the router's local app channel logs in with the TP-Link account (e-mail + the password used to sign in here). */
-function AccountForm({ initial, error, onDone, onCancel }: { initial?: string; error?: unknown; onDone: () => void; onCancel?: () => void }) {
-  const { t } = useI18n()
-  const [email, setEmail] = useState(initial ?? "")
-  const save = useRouterMutation((e: string) => api.setPortForwardAccount(e), KEY)
-  const ok = EMAIL.test(email.trim())
-
-  return (
-    <form
-      className="max-w-md space-y-3"
-      onSubmit={(e) => {
-        e.preventDefault()
-        if (!ok || save.isPending) return
-        save.mutate(email.trim(), {
-          onSuccess: () => {
-            toast.success(t("pf.account_ok"))
-            onDone()
-          },
-        })
-      }}
-    >
-      <p className="text-sm text-muted-foreground">{t("pf.account_hint")}</p>
-      <div className="space-y-2">
-        <Label htmlFor="pf-email">{t("pf.account_email")}</Label>
-        <Input id="pf-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" autoComplete="username" maxLength={254} />
-      </div>
-      {(save.error ?? error) != null && <p className="text-sm text-critical-ink">{errorText(t, save.error ?? error)}</p>}
-      <div className="flex gap-2">
-        <Button type="submit" disabled={!ok || save.isPending}>
-          {save.isPending && <Spinner size="sm" />} {t("pf.account_connect")}
-        </Button>
-        {onCancel && (
-          <Button type="button" variant="outline" onClick={onCancel}>
-            {t("action.cancel")}
-          </Button>
-        )}
-      </div>
-      <p className="text-xs text-muted-foreground">{t("pf.account_note")}</p>
-    </form>
-  )
 }
 
 /** Searchable list of common service and game ports; picking one fills the port fields. */
@@ -119,7 +77,7 @@ function PresetPicker({ onPick, current }: { onPick: (p: PortPreset) => void; cu
 }
 
 /** Searchable list of the devices on the network right now; picking one fills the IP. */
-function DevicePicker({ clients, value, onPick }: { clients: Client[]; value: string; onPick: (ip: string) => void }) {
+export function DevicePicker({ clients, value, onPick }: { clients: Client[]; value: string; onPick: (ip: string) => void }) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   return (

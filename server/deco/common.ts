@@ -1,4 +1,23 @@
-import type { BlockedClient, FirmwareJob, FirmwareNode, LogsResponse, Overview, PortForwardInput, PortForwardState, Reservation, TimeSettings, WifiUpdate } from "../../shared/types.ts"
+import type {
+  BlockedClient,
+  DdnsUpdate,
+  DhcpUpdate,
+  FirmwareJob,
+  FirmwareNode,
+  Ipv6Update,
+  LanUpdate,
+  LogsResponse,
+  ModeChange,
+  NetworkSettings,
+  Overview,
+  PortForwardInput,
+  PortForwardState,
+  Reservation,
+  TimeSettings,
+  VlanUpdate,
+  WanUpdate,
+  WifiUpdate,
+} from "../../shared/types.ts"
 
 // Shared by the real router, the demo router and the static (browser-only) demo build: no Node imports here.
 
@@ -46,6 +65,19 @@ export interface DecoApi {
   addPortForward(rule: PortForwardInput): Promise<void>
   modifyPortForward(id: string, rule: PortForwardInput): Promise<void>
   removePortForward(id: string): Promise<void>
+  /** WAN, LAN, DHCP, IPv6, UPnP, DMZ, DDNS and operation mode, read over the local app channel */
+  network(): Promise<NetworkSettings>
+  setWan(u: WanUpdate): Promise<void>
+  setVlan(u: VlanUpdate): Promise<void>
+  setIpv6(u: Ipv6Update): Promise<void>
+  /** moves the router to another address: the dashboard has to sign in again there */
+  setLan(u: LanUpdate): Promise<void>
+  setDhcp(u: DhcpUpdate): Promise<void>
+  setUpnp(enable: boolean): Promise<void>
+  setDmz(u: { enable: boolean; ip?: string }): Promise<void>
+  setDdns(u: DdnsUpdate): Promise<void>
+  /** switches between router and access point mode; the Decos usually restart */
+  setMode(mode: string): Promise<ModeChange>
   raw(path: string, payload: unknown): Promise<unknown>
   logout(): Promise<void>
 }

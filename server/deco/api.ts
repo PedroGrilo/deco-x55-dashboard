@@ -2,11 +2,17 @@ import type {
   BandKey,
   BlockedClient,
   Client,
+  DdnsUpdate,
   DecoNode,
+  DhcpUpdate,
   FirmwareJob,
   FirmwareNode,
   IotNetwork,
+  Ipv6Update,
+  LanUpdate,
   LogsResponse,
+  ModeChange,
+  NetworkSettings,
   Overview,
   Performance,
   PortForward,
@@ -15,15 +21,32 @@ import type {
   PortProtocol,
   Reservation,
   TimeSettings,
+  VlanUpdate,
   WanInfo,
+  WanUpdate,
   WifiBand,
   WifiNetwork,
   WifiUpdate,
 } from "../../shared/types.ts"
+import { dhcpProblem, inSubnet, lanProblem } from "../../shared/network.ts"
 import { timezoneOffset } from "../../shared/timezones.ts"
+import { b64, toB64 } from "./b64.ts"
 import { DecoError, sleep, type DecoApi } from "./common.ts"
 import { DecoTransport } from "./transport.ts"
-import { Op, TmpChannel } from "./tmp.ts"
+import {
+  EMPTY_NETWORK,
+  availableModes,
+  ddnsParams,
+  dhcpParams,
+  dmzParams,
+  ipv6Params,
+  lanParams,
+  mapNetwork,
+  vlanParams,
+  wanParams,
+  type RawNetwork,
+} from "./network.ts"
+import { Op, TmpChannel, type TmpClient } from "./tmp.ts"
 
 export { sleep, type DecoApi }
 
@@ -32,20 +55,11 @@ const FRESH_MS = 2500
 /** Older ones are still served while a refresh runs; past this the caller waits. */
 const STALE_MS = 30_000
 const SLOW_MS = 30_000
+/** Network settings change rarely and each read opens the local app channel: keep them this long. */
+const NET_MS = 30_000
 
 type Raw = Record<string, any>
 
-const b64 = (s: unknown): string => {
-  if (typeof s !== "string" || !s) return ""
-  try {
-    const decoded = Buffer.from(s, "base64").toString("utf8")
-    // Some firmwares return plain text; only accept clean round-trips.
-    return Buffer.from(decoded, "utf8").toString("base64").replace(/=+$/, "") === s.replace(/=+$/, "") ? decoded : s
-  } catch {
-    return s
-  }
-}
-const toB64 = (s: string) => Buffer.from(s, "utf8").toString("base64")
 const num = (v: unknown) => (typeof v === "number" ? v : Number(v) || 0)
 const normMac = (m: unknown) => String(m ?? "").toUpperCase().replace(/:/g, "-")
 
@@ -587,6 +601,175 @@ export class RealDecoApi implements DecoApi {
 
   async removePortForward(id: string) {
     await this.tmp.run((c) => c.call(Op.PORT_FORWARDING_DELETE, { port_forwarding_id: id }))
+  }
+
+  // ---- Network settings (TMP; requests built like the Deco app's screens, see network.ts) ----
+
+  private net?: { at: number; raw: RawNetwork }
+  private netInflight?: Promise<RawNetwork>
+
+  /** A read the router refuses (not offered by this model or in this mode) is null; a dead channel fails the whole read. */
+  private async get(c: TmpClient, op: number): Promise<Raw | null> {
+    try {
+      return await c.call<Raw>(op, null)
+    } catch (err) {
+      if (err instanceof DecoError && err.key === "router_error") return null
+      throw err
+    }
+  }
+
+  private readNetwork(c: TmpClient): Promise<RawNetwork> {
+    const ops: [keyof RawNetwork, number][] = [
+      ["mode", Op.OPERATION_MODE_GET],
+      ["ipv4", Op.IPV4_GET],
+      ["vlan", Op.VLAN_GET],
+      ["ipv6", Op.IPV6_GET],
+      ["lan", Op.LAN_IP_GET],
+      ["dhcp", Op.DHCP_GET],
+      ["upnp", Op.UPNP_GET],
+      ["dmz", Op.DMZ_GET],
+      ["ddns", Op.DDNS_GET],
+    ]
+    return ops.reduce(
+      async (acc, [key, op]) => ({ ...(await acc), [key]: await this.get(c, op) }),
+      Promise.resolve({} as RawNetwork),
+    )
+  }
+
+  async network(): Promise<NetworkSettings> {
+    const account = this.tmp.account
+    if (!account) return { status: "needs_account", ...EMPTY_NETWORK }
+    // While a DDNS name is being registered the dashboard polls for the outcome: don't hold it back.
+    const ttl = this.net?.raw.ddns?.ddns_info?.connection_status === "connecting" ? FRESH_MS : NET_MS
+    let raw = this.net && Date.now() - this.net.at <= ttl ? this.net.raw : undefined
+    if (!raw) {
+      if (!this.netInflight) {
+        const p = this.tmp
+          .run((c) => this.readNetwork(c))
+          .then((raw) => {
+            if (this.netInflight === p) this.net = { at: Date.now(), raw }
+            return raw
+          })
+          .finally(() => {
+            if (this.netInflight === p) this.netInflight = undefined
+          })
+        this.netInflight = p
+      }
+      raw = await this.netInflight
+    }
+    return { status: "ready", account, ...mapNetwork(raw) }
+  }
+
+  /**
+   * Runs a change on the local channel (reads and write on one connection), then drops the cached
+   * settings. A router that stops answering mid-change (it restarts its network for some of them)
+   * may well have applied it, so that is reported apart from a refusal.
+   */
+  private async netChange<T>(fn: (c: TmpClient) => Promise<T>): Promise<T> {
+    try {
+      return await this.tmp.run(fn)
+    } catch (err) {
+      if (err instanceof DecoError) throw err
+      throw new DecoError("router_no_reply", "The router stopped answering; the change may still have been applied", 504)
+    } finally {
+      this.net = undefined
+      this.netInflight = undefined
+      this.invalidate(true)
+    }
+  }
+
+  private async need(c: TmpClient, op: number): Promise<Raw> {
+    const r = await this.get(c, op)
+    if (!r) throw new DecoError("not_supported", "This Deco does not offer that setting right now", 409)
+    return r
+  }
+
+  async setWan(u: WanUpdate) {
+    await this.netChange(async (c) => {
+      const cur = (await this.need(c, Op.IPV4_GET)).wan
+      if (!cur) throw new DecoError("not_supported", "This Deco does not offer that setting right now", 409)
+      await c.call(Op.IPV4_SET, wanParams(cur, u))
+    })
+  }
+
+  async setVlan(u: VlanUpdate) {
+    await this.netChange(async (c) => {
+      const cur = (await this.need(c, Op.VLAN_GET)).vlan ?? {}
+      await c.call(Op.VLAN_SET, vlanParams(cur, u))
+    })
+  }
+
+  async setIpv6(u: Ipv6Update) {
+    await this.netChange(async (c) => {
+      const cur = await this.need(c, Op.IPV6_GET)
+      for (const params of ipv6Params(cur, u)) await c.call(Op.IPV6_SET, params)
+    })
+  }
+
+  async setLan(u: LanUpdate) {
+    await this.netChange(async (c) => {
+      const cur = await this.need(c, Op.LAN_IP_GET)
+      const ip = String(cur.lan_ip?.ip ?? "")
+      const problem = lanProblem(u, { ip, wanIp: Array.isArray(cur.wan_ip) ? cur.wan_ip[0] : "", dnsServers: Array.isArray(cur.dns_server_ip) ? cur.dns_server_ip : [] })
+      if (problem) throw new DecoError(problem, "That LAN address cannot be used", 400)
+      if (u.ip === ip && u.mask === cur.lan_ip?.mask) return
+      try {
+        await c.call(Op.LAN_IP_SET, lanParams(u))
+      } catch (err) {
+        const code = err instanceof DecoError && err.key === "router_error" ? Number(err.params.code) : 0
+        if (code === -4201) throw new DecoError("lan_reserved_conflict", "Some reserved IPs would fall outside the new network", 409)
+        if (code === -4202) throw new DecoError("lan_vpn_conflict", "The new network overlaps the VPN subnet", 409)
+        throw err
+      }
+    })
+  }
+
+  async setDhcp(u: DhcpUpdate) {
+    await this.netChange(async (c) => {
+      const lan = (await this.need(c, Op.LAN_IP_GET)).lan_ip ?? {}
+      const problem = dhcpProblem(u, { ip: String(lan.ip ?? ""), mask: String(lan.mask ?? "") })
+      if (problem) throw new DecoError(problem, "That address pool cannot be used", 400)
+      const cur = await this.need(c, Op.DHCP_GET)
+      await c.call(Op.DHCP_SET, dhcpParams(cur, u))
+    })
+  }
+
+  async setUpnp(enable: boolean) {
+    await this.netChange((c) => c.call(Op.UPNP_SET, { enable }))
+  }
+
+  async setDmz(u: { enable: boolean; ip?: string }) {
+    await this.netChange(async (c) => {
+      if (u.enable && u.ip) {
+        const lan = (await this.get(c, Op.LAN_IP_GET))?.lan_ip
+        if (lan?.ip && (!inSubnet(u.ip, lan.ip, lan.mask) || u.ip === lan.ip)) throw new DecoError("dmz_out_of_subnet", "The DMZ device must be on the home network", 400)
+      }
+      const cur = await this.get(c, Op.DMZ_GET)
+      await c.call(Op.DMZ_SET, dmzParams(cur, u))
+    })
+  }
+
+  async setDdns(u: DdnsUpdate) {
+    await this.netChange(async (c) => {
+      const cur = (await this.get(c, Op.DDNS_GET))?.ddns_info ?? null
+      await c.call(Op.DDNS_SET, ddnsParams(cur, u))
+    })
+  }
+
+  async setMode(mode: string): Promise<ModeChange> {
+    return this.netChange(async (c) => {
+      const cur = mapNetwork({ mode: await this.need(c, Op.OPERATION_MODE_GET) } as RawNetwork).mode
+      if (!availableModes(cur).includes(mode)) throw new DecoError("mode_unsupported", "This Deco does not offer that mode", 400)
+      if (cur?.mode === mode) return { rebootSeconds: 0 }
+      try {
+        const res = await c.call<Raw>(Op.OPERATION_MODE_SET, { mode })
+        return { rebootSeconds: Math.max(0, num(res?.reboot_time)) }
+      } catch (err) {
+        // The app treats -3301 as done (it does not roll the mode back or show a failure).
+        if (err instanceof DecoError && err.key === "router_error" && Number(err.params.code) === -3301) return { rebootSeconds: 0 }
+        throw err
+      }
+    })
   }
 
   raw(path: string, payload: unknown) {

@@ -1,4 +1,34 @@
-import type { BlockedClient, Client, DecoNode, FirmwareJob, FirmwareNode, IotNetwork, LogsResponse, Overview, PortForward, PortForwardInput, Reservation, TimeSettings, WifiBand, WifiUpdate } from "../../shared/types.ts"
+import type {
+  BlockedClient,
+  Client,
+  DdnsSettings,
+  DdnsUpdate,
+  DecoNode,
+  DhcpSettings,
+  DhcpUpdate,
+  FirmwareJob,
+  FirmwareNode,
+  IotNetwork,
+  Ipv6Settings,
+  Ipv6Update,
+  LanSettings,
+  LanUpdate,
+  LogsResponse,
+  ModeChange,
+  NetworkSettings,
+  Overview,
+  PortForward,
+  PortForwardInput,
+  Reservation,
+  TimeSettings,
+  VlanSettings,
+  VlanUpdate,
+  WanSettings,
+  WanUpdate,
+  WifiBand,
+  WifiUpdate,
+} from "../../shared/types.ts"
+import { dhcpProblem, hostRange, inSubnet, intToIp, ipToInt, lanProblem, subnetOf } from "../../shared/network.ts"
 import { timezoneOffset } from "../../shared/timezones.ts"
 import { DecoError, sleep, type DecoApi } from "./common.ts"
 
@@ -95,10 +125,10 @@ export class DemoDecoApi implements DecoApi {
       nodes: structuredClone(this.nodes),
       // Like the real router: only clients that are online right now (the dashboard remembers the rest).
       clients: structuredClone(this.clients.filter((c) => c.online && !this.blockList.some((b) => b.mac === c.mac))),
-      wan: {
-        connected: true, dialType: "dynamic_ip", ip: "85.244.31.118", mask: "255.255.255.0", gateway: "85.244.31.1",
-        dns1: "1.1.1.1", dns2: "8.8.8.8", mac: "50-91-E3-AA-10-00", lanIp: "192.168.1.254", lanMask: "255.255.255.0",
-        lanMac: "50-91-E3-AA-10-01",
+      wan: this.mode.mode === "AP" ? null : {
+        connected: true, dialType: this.wan.dialType, ip: this.wan.ip, mask: this.wan.mask, gateway: this.wan.gateway,
+        dns1: this.wan.autoDns ? "1.1.1.1" : this.wan.dns1, dns2: this.wan.autoDns ? "8.8.8.8" : this.wan.dns2,
+        mac: "50-91-E3-AA-10-00", lanIp: this.lan.ip, lanMask: this.lan.mask, lanMac: "50-91-E3-AA-10-01",
       },
       performance: { cpu: 0.12 + Math.random() * 0.15, mem: 0.48 + Math.random() * 0.04 },
       wifi: structuredClone(this.wifi),
@@ -278,6 +308,164 @@ export class DemoDecoApi implements DecoApi {
     await this.login()
     if (!this.forwards.some((f) => f.id === id)) throw new DecoError("no_port_forward", "That rule no longer exists", 404)
     this.forwards = this.forwards.filter((f) => f.id !== id)
+  }
+
+  // ---- Network settings -----------------------------------------------------------
+
+  private wan: WanSettings = {
+    dialType: "dynamic_ip", autoDns: true, ip: "85.244.31.118", mask: "255.255.255.0", gateway: "85.244.31.1",
+    dns1: "", dns2: "", mtu: 1500, pppoeUsername: "", pppoePassword: false,
+  }
+  private vlan: VlanSettings = { enable: false, id: null, priority: 0 }
+  private ipv6: Ipv6Settings = {
+    enable: false, dialType: "dynamic_ipv6", addrType: "auto", autoDns: true, dns1: "", dns2: "", prefixDelegation: true,
+    shareIpv4: true, pppoeUsername: "", pppoePassword: false, lanAssign: "slaac", wanIp: "", lanIp: "", lanPrefix: "",
+  }
+  private lan: LanSettings = { ip: "192.168.1.254", mask: "255.255.255.0", wanIp: "85.244.31.118", dnsServers: ["1.1.1.1", "8.8.8.8"] }
+  private dhcp: DhcpSettings = { start: "192.168.1.10", end: "192.168.1.199", dns1: "", dns2: "", leaseMinutes: 120, inUse: 11 }
+  private upnp = { enable: true }
+  private dmz = { enable: false, ip: "" }
+  private ddns: DdnsSettings = { enable: false, provider: "", domain: "", username: "", password: false, interval: null, wanBinding: false, status: "", apChanged: false }
+  private mode = { mode: "Router", available: ["Router", "AP"] }
+
+  async network(): Promise<NetworkSettings> {
+    await this.login()
+    if (!this.account) {
+      return { status: "needs_account", wan: null, vlan: null, ipv6: null, lan: null, dhcp: null, upnp: null, dmz: null, ddns: null, mode: null }
+    }
+    const ap = this.mode.mode === "AP"
+    const ipv6 = { ...this.ipv6 }
+    if (ipv6.enable && ipv6.dialType !== "bridge") Object.assign(ipv6, { wanIp: "2001:8a0:7f1e:c400::1", lanIp: "2001:8a0:7f1e:c4ff::1", lanPrefix: "64" })
+    return structuredClone({
+      status: "ready" as const,
+      account: this.account,
+      // In access point mode the main router does all of this; the Deco only bridges.
+      wan: ap ? null : this.wan,
+      vlan: ap ? null : this.vlan,
+      ipv6: ap ? null : ipv6,
+      lan: this.lan,
+      dhcp: ap ? null : this.dhcp,
+      upnp: ap ? null : this.upnp,
+      dmz: ap ? null : this.dmz,
+      ddns: ap ? null : this.ddns,
+      mode: this.mode,
+    })
+  }
+
+  private routerOnly() {
+    if (this.mode.mode === "AP") throw new DecoError("not_supported", "This Deco does not offer that setting right now", 409)
+  }
+
+  async setWan(u: WanUpdate) {
+    this.routerOnly()
+    if (u.dialType === "pppoe" && this.wan.dialType !== "pppoe" && !u.pppoePassword) throw new DecoError("pppoe_password_required", "Enter the PPPoE password", 400)
+    const w = this.wan
+    w.dialType = u.dialType
+    w.autoDns = u.autoDns
+    w.dns1 = u.dns1
+    w.dns2 = u.dns2
+    if (u.mtu !== undefined) w.mtu = u.mtu
+    if (u.dialType === "static_ip") Object.assign(w, { ip: u.ip, mask: u.mask, gateway: u.gateway })
+    else Object.assign(w, u.dialType === "pppoe" ? { ip: "100.71.12.48", mask: "255.255.255.255", gateway: "100.71.0.1" } : { ip: "85.244.31.118", mask: "255.255.255.0", gateway: "85.244.31.1" })
+    if (u.dialType === "pppoe") {
+      w.pppoeUsername = u.pppoeUsername ?? ""
+      if (u.pppoePassword) w.pppoePassword = true
+    }
+    this.lan.wanIp = w.ip
+  }
+
+  async setVlan(u: VlanUpdate) {
+    this.routerOnly()
+    this.vlan = u.enable ? { enable: true, id: u.id ?? null, priority: u.priority ?? 0 } : { ...this.vlan, enable: false }
+  }
+
+  async setIpv6(u: Ipv6Update) {
+    this.routerOnly()
+    if (!u.enable) {
+      this.ipv6.enable = false
+      return
+    }
+    if (u.dialType === "pppoev6" && u.shareIpv4 === false && !u.pppoePassword && !this.ipv6.pppoePassword) throw new DecoError("pppoe_password_required", "Enter the PPPoE password", 400)
+    Object.assign(this.ipv6, {
+      enable: true,
+      dialType: u.dialType,
+      ...(u.addrType ? { addrType: u.addrType } : {}),
+      ...(u.lanAssign ? { lanAssign: u.lanAssign } : {}),
+      autoDns: u.autoDns ?? true,
+      dns1: u.dns1 ?? "",
+      dns2: u.dns2 ?? "",
+      prefixDelegation: u.prefixDelegation ?? this.ipv6.prefixDelegation,
+      shareIpv4: u.shareIpv4 ?? this.ipv6.shareIpv4,
+    })
+    if (u.pppoeUsername) this.ipv6.pppoeUsername = u.pppoeUsername
+    if (u.pppoePassword) this.ipv6.pppoePassword = true
+  }
+
+  async setLan(u: LanUpdate) {
+    const problem = lanProblem(u, this.lan)
+    if (problem) throw new DecoError(problem, "That LAN address cannot be used", 400)
+    const outside = this.reserved.some((r) => !inSubnet(r.ip, u.ip, u.mask))
+    if (outside) throw new DecoError("lan_reserved_conflict", "Some reserved IPs would fall outside the new network", 409)
+    // Like the Deco: the address pool moves with the network, keeping its offsets where it can.
+    const range = hostRange(u.ip, u.mask)!
+    const { network } = subnetOf(u.ip, u.mask)
+    const offset = (ip: string) => ipToInt(ip) - subnetOf(this.lan.ip, this.lan.mask).network
+    let start = intToIp(network + offset(this.dhcp.start))
+    let end = intToIp(network + offset(this.dhcp.end))
+    if (dhcpProblem({ start, end, dns1: "", dns2: "" }, u)) [start, end] = range
+    this.dhcp = { ...this.dhcp, start, end }
+    if (dhcpProblem(this.dhcp, u) === "dhcp_router_in_pool") this.dhcp.end = intToIp(ipToInt(u.ip) - 1)
+    this.lan = { ...this.lan, ip: u.ip, mask: u.mask }
+  }
+
+  async setDhcp(u: DhcpUpdate) {
+    this.routerOnly()
+    const problem = dhcpProblem(u, this.lan)
+    if (problem) throw new DecoError(problem, "That address pool cannot be used", 400)
+    this.dhcp = { ...this.dhcp, ...u }
+  }
+
+  async setUpnp(enable: boolean) {
+    this.routerOnly()
+    this.upnp = { enable }
+  }
+
+  async setDmz(u: { enable: boolean; ip?: string }) {
+    this.routerOnly()
+    if (u.enable && u.ip && (!inSubnet(u.ip, this.lan.ip, this.lan.mask) || u.ip === this.lan.ip)) throw new DecoError("dmz_out_of_subnet", "The DMZ device must be on the home network", 400)
+    this.dmz = { enable: u.enable, ip: u.ip ?? this.dmz.ip }
+  }
+
+  async setDdns(u: DdnsUpdate) {
+    this.routerOnly()
+    if (!u.enable) {
+      this.ddns = { ...this.ddns, enable: false, status: "" }
+      return
+    }
+    const sameProvider = this.ddns.provider === u.provider
+    if (u.provider !== "tp_link" && !u.password && !(sameProvider && this.ddns.password)) throw new DecoError("ddns_password_required", "Enter the password for this DDNS account", 400)
+    this.ddns = {
+      enable: true,
+      provider: u.provider!,
+      domain: u.domain!,
+      username: u.provider === "tp_link" ? "" : (u.username ?? ""),
+      password: u.provider !== "tp_link" && (Boolean(u.password) || (sameProvider && this.ddns.password)),
+      interval: u.provider === "tp_link" ? null : (u.interval ?? 24),
+      wanBinding: Boolean(u.wanBinding),
+      status: "connecting",
+      apChanged: false,
+    }
+    // The router registers the name in the background; the dashboard polls until it is done.
+    setTimeout(() => {
+      if (this.ddns.status === "connecting") this.ddns.status = "success"
+    }, 4000)
+  }
+
+  async setMode(mode: string): Promise<ModeChange> {
+    if (!this.mode.available.includes(mode)) throw new DecoError("mode_unsupported", "This Deco does not offer that mode", 400)
+    if (this.mode.mode === mode) return { rebootSeconds: 0 }
+    this.mode = { ...this.mode, mode }
+    return { rebootSeconds: 75 }
   }
 
   async raw(path: string, payload: unknown) {

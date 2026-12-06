@@ -64,6 +64,25 @@ export const Op = {
   PORT_FORWARDING_DELETE: 16563,
   IP_RESERVATION_LIST_ADD: 16577,
   DEVICE_NETWORK_REMOVE: 16919,
+  // --- network settings (bodies as the app's beans; see server/deco/network.ts) ---
+  IPV4_GET: 16388,
+  IPV4_SET: 16389,
+  IPV6_GET: 16390,
+  IPV6_SET: 16391,
+  OPERATION_MODE_GET: 16544,
+  OPERATION_MODE_SET: 16545,
+  DDNS_GET: 16592,
+  DDNS_SET: 16593,
+  VLAN_GET: 16909,
+  VLAN_SET: 16910,
+  LAN_IP_GET: 16913,
+  LAN_IP_SET: 16914,
+  DHCP_GET: 16915,
+  DHCP_SET: 16916,
+  UPNP_GET: 16970,
+  UPNP_SET: 16971,
+  DMZ_GET: 17192,
+  DMZ_SET: 17193,
 } as const
 
 export interface LocalCredential {

@@ -6,6 +6,7 @@
 import type { LatencyInfo, SessionInfo } from "../../shared/types"
 import { DemoDecoApi } from "../../server/deco/demo.ts"
 import { DecoError } from "../../server/deco/common.ts"
+import { parseDdnsUpdate, parseDhcpUpdate, parseDmzUpdate, parseIpv6Update, parseLanUpdate, parseMode, parseVlanUpdate, parseWanUpdate } from "../../shared/network.ts"
 import { parseAccountEmail, parsePortForward } from "../../shared/portforward.ts"
 import { RouterMemory, emptyRouter, parseLabel, type MemoryFile, type RouterData } from "../../server/memory.ts"
 import { Tracker } from "../../server/events.ts"
@@ -136,11 +137,33 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
     return { ok: true }
   }],
   ["GET", /^port-forwarding$/, () => router.portForwards()],
-  ["PUT", /^port-forwarding\/account$/, async (_, b) => {
+  ["PUT", /^(?:port-forwarding\/)?account$/, async (_, b) => {
     const email = b.email === null ? undefined : (parseAccountEmail(b.email) ?? fail(400, "bad_request", "Invalid e-mail address"))
     router.setAccount(email)
     return router.portForwards()
   }],
+  ["GET", /^network$/, () => router.network()],
+  ...(
+    [
+      ["wan", parseWanUpdate, (v) => router.setWan(v)],
+      ["vlan", parseVlanUpdate, (v) => router.setVlan(v)],
+      ["ipv6", parseIpv6Update, (v) => router.setIpv6(v)],
+      ["lan", parseLanUpdate, (v) => router.setLan(v)],
+      ["dhcp", parseDhcpUpdate, (v) => router.setDhcp(v)],
+      ["upnp", (b) => (typeof b.enable === "boolean" ? b.enable : null), (v) => router.setUpnp(v)],
+      ["dmz", parseDmzUpdate, (v) => router.setDmz(v)],
+      ["ddns", parseDdnsUpdate, (v) => router.setDdns(v)],
+      ["mode", parseMode, (v) => router.setMode(v)],
+    ] as [string, (b: Body) => unknown, (v: any) => Promise<unknown>][]
+  ).map(([part, parse, apply]): [string, RegExp, Handler] => [
+    "PUT",
+    new RegExp(`^network/${part}$`),
+    async (_, b) => {
+      const value = parse(b)
+      if (value === null) fail(400, "bad_request", "Invalid settings")
+      return (await apply(value)) ?? { ok: true }
+    },
+  ]),
   ["POST", /^port-forwarding$/, async (_, b) => {
     await router.addPortForward(parsePortForward(b, lanIpOrNull) ?? fail(400, "bad_request", "Invalid port forwarding rule"))
     return { ok: true }

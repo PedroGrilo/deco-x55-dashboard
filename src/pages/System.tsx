@@ -16,6 +16,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { PageHeader } from "@/components/PageHeader"
 import { Spinner } from "@/components/spinner"
+import { ModeCard } from "@/components/network/ModeCard"
 import { RebootButton } from "./Devices"
 
 // Read-only forms used by the Deco's own local web UI.
@@ -325,6 +326,7 @@ export default function SystemPage() {
               ))}
             </CardContent>
           </Card>
+          <ModeCard />
           <Card className="gap-2">
             <CardHeader>
               <CardTitle className="text-sm font-medium">{t("system.maintenance")}</CardTitle>

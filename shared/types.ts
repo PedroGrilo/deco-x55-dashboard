@@ -255,3 +255,201 @@ export interface PortForwardState {
   /** how many rules the router holds */
   max: number
 }
+
+// ---- Network settings (managed over the router's local app channel, like port forwarding) ----
+
+/** Internet connection types the dashboard can set; others (L2TP, PPTP, DS-Lite…) are shown but not edited. */
+export type WanDialType = "dynamic_ip" | "static_ip" | "pppoe"
+
+export interface WanSettings {
+  /** dynamic_ip | static_ip | pppoe | l2tp | pptp | … as the router names it */
+  dialType: string
+  /** dynamic IP and PPPoE: use the DNS servers the provider hands out */
+  autoDns: boolean
+  ip: string
+  mask: string
+  gateway: string
+  dns1: string
+  dns2: string
+  /** null when the router does not let the MTU be changed */
+  mtu: number | null
+  pppoeUsername: string
+  /** the router keeps a PPPoE password (never sent to the browser) */
+  pppoePassword: boolean
+}
+
+export interface WanUpdate {
+  dialType: WanDialType
+  /** dynamic IP and PPPoE only */
+  autoDns: boolean
+  /** custom DNS (when autoDns is off) or the static DNS; dns2 may be empty */
+  dns1: string
+  dns2: string
+  /** static IP only */
+  ip?: string
+  mask?: string
+  gateway?: string
+  mtu?: number
+  pppoeUsername?: string
+  /** omit to keep the password the router already has */
+  pppoePassword?: string
+}
+
+/** Internet VLAN: some providers need the WAN traffic tagged with a VLAN ID. */
+export interface VlanSettings {
+  enable: boolean
+  id: number | null
+  priority: number
+}
+
+export interface VlanUpdate {
+  enable: boolean
+  /** 1–4094, required when enabling */
+  id?: number
+  /** 802.1p priority, 0–7 */
+  priority?: number
+}
+
+export type Ipv6DialType = "dynamic_ipv6" | "pppoev6" | "6to4" | "bridge"
+export type Ipv6AddrType = "auto" | "stateful" | "stateless" | "non_address"
+export type Ipv6LanAssign = "slaac" | "dhcpv6" | "rdnss" | "nd_proxy"
+
+export interface Ipv6Settings {
+  enable: boolean
+  /** dynamic_ipv6 | pppoev6 | 6to4 | bridge | 6rd | … */
+  dialType: string
+  addrType: string
+  autoDns: boolean
+  dns1: string
+  dns2: string
+  prefixDelegation: boolean
+  /** PPPoE IPv6 shares the IPv4 PPPoE session */
+  shareIpv4: boolean
+  pppoeUsername: string
+  pppoePassword: boolean
+  /** how LAN devices get their IPv6 address */
+  lanAssign: string
+  /** read-only, as the router reports them */
+  wanIp: string
+  lanIp: string
+  lanPrefix: string
+}
+
+export interface Ipv6Update {
+  enable: boolean
+  dialType?: Ipv6DialType
+  addrType?: Ipv6AddrType
+  autoDns?: boolean
+  dns1?: string
+  dns2?: string
+  prefixDelegation?: boolean
+  shareIpv4?: boolean
+  pppoeUsername?: string
+  pppoePassword?: string
+  lanAssign?: Ipv6LanAssign
+}
+
+export interface LanSettings {
+  /** the router's own address on the home network */
+  ip: string
+  mask: string
+  /** the Internet-side address: the LAN cannot overlap it */
+  wanIp: string
+  /** DNS servers the router uses: the LAN cannot overlap them either (except the router itself) */
+  dnsServers: string[]
+}
+
+export interface LanUpdate {
+  ip: string
+  mask: string
+}
+
+/** The address pool the router hands out, and the DNS servers it gives the devices. */
+export interface DhcpSettings {
+  start: string
+  end: string
+  /** "" = the router itself answers DNS (the default) */
+  dns1: string
+  dns2: string
+  /** minutes; null when the router does not report it */
+  leaseMinutes: number | null
+  /** addresses handed out right now, when the router says */
+  inUse: number | null
+}
+
+export interface DhcpUpdate {
+  start: string
+  end: string
+  dns1: string
+  dns2: string
+}
+
+export interface UpnpSettings {
+  enable: boolean
+}
+
+/** DMZ: every unsolicited connection from the Internet goes to this device. */
+export interface DmzSettings {
+  enable: boolean
+  ip: string
+}
+
+export type DdnsProvider = "tp_link" | "no_ip" | "dynamic"
+
+export interface DdnsSettings {
+  enable: boolean
+  provider: DdnsProvider | ""
+  domain: string
+  username: string
+  /** the router keeps a password for this provider (never sent to the browser) */
+  password: boolean
+  /** hours between forced updates; -1 = never; null when not set */
+  interval: number | null
+  /** No-IP: update with the WAN address rather than the public one */
+  wanBinding: boolean
+  status: "connecting" | "fail" | "success" | ""
+  /** the Deco moved to another network since DDNS was set up: it has to be set up again */
+  apChanged: boolean
+}
+
+export interface DdnsUpdate {
+  enable: boolean
+  provider?: DdnsProvider
+  /** tp_link: the name before .tplinkdns.com (or the full name); others: the full host name */
+  domain?: string
+  username?: string
+  /** omit to keep the password the router already has */
+  password?: string
+  interval?: number
+  wanBinding?: boolean
+}
+
+/** "Router" or "AP" (access point) as the router names them; other values on LTE/DSL models. */
+export type OperationMode = "Router" | "AP"
+
+export interface ModeSettings {
+  mode: string
+  /** modes this Deco offers */
+  available: string[]
+}
+
+export interface NetworkSettings {
+  /** like port forwarding: "needs_account" until the dashboard knows the TP-Link account e-mail */
+  status: "ready" | "needs_account"
+  account?: string
+  /** each part is null when the router did not answer it (not offered by this model or in the current mode) */
+  wan: WanSettings | null
+  vlan: VlanSettings | null
+  ipv6: Ipv6Settings | null
+  lan: LanSettings | null
+  dhcp: DhcpSettings | null
+  upnp: UpnpSettings | null
+  dmz: DmzSettings | null
+  ddns: DdnsSettings | null
+  mode: ModeSettings | null
+}
+
+export interface ModeChange {
+  /** how long the Decos take to restart in the new mode; 0 when they apply it without restarting */
+  rebootSeconds: number
+}

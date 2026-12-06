@@ -8,6 +8,7 @@ import { Hono, type Context } from "hono"
 import { bodyLimit } from "hono/body-limit"
 import { deleteCookie, getCookie, setCookie } from "hono/cookie"
 import { secureHeaders } from "hono/secure-headers"
+import { parseDdnsUpdate, parseDhcpUpdate, parseDmzUpdate, parseIpv6Update, parseLanUpdate, parseMode, parseVlanUpdate, parseWanUpdate } from "../shared/network.ts"
 import { parseAccountEmail, parsePortForward } from "../shared/portforward.ts"
 import type { SessionInfo } from "../shared/types.ts"
 import { RealDecoApi, type DecoApi } from "./deco/api.ts"
@@ -255,7 +256,7 @@ const heavy = async (c: Context, next: () => Promise<void>) => {
 for (const path of [
   "/api/logs", "/api/wifi", "/api/reboot", "/api/raw", "/api/time", "/api/firmware/check", "/api/firmware/upgrade",
   "/api/clients/:mac/rename", "/api/clients/:mac/block", "/api/clients/:mac/unblock", "/api/blocked", "/api/reservations", "/api/reservations/:mac",
-  "/api/port-forwarding", "/api/port-forwarding/*",
+  "/api/port-forwarding", "/api/port-forwarding/*", "/api/account", "/api/network", "/api/network/*",
 ]) app.use(path, heavy)
 
 app.get("/api/logs", async (c) => c.json(await current(c)!.api.logs()))
@@ -341,8 +342,11 @@ app.delete("/api/reservations/:mac", async (c) => {
 
 app.get("/api/port-forwarding", async (c) => c.json(await current(c)!.api.portForwards()))
 
-/** Sets (and checks) the TP-Link account e-mail; null forgets it. Only kept once the router accepts it. */
-app.put("/api/port-forwarding/account", async (c) => {
+/**
+ * Sets (and checks) the TP-Link account e-mail the local app channel logs in with; null forgets it.
+ * Only kept once the router accepts it. Port forwarding and the network settings both use it.
+ */
+const setAccount = async (c: Context) => {
   const body = await jsonBody(c)
   const email = body.email === null ? null : parseAccountEmail(body.email)
   if (email === null && body.email !== null) return fail(c, 400, "bad_request", "Invalid e-mail address")
@@ -362,7 +366,9 @@ app.put("/api/port-forwarding/account", async (c) => {
     e.api.setAccount(previous)
     throw err
   }
-})
+}
+app.put("/api/port-forwarding/account", setAccount)
+app.put("/api/account", setAccount)
 
 const PF_ID = /^[A-Za-z0-9_-]{1,64}$/
 
@@ -387,6 +393,31 @@ app.delete("/api/port-forwarding/:id", async (c) => {
   await current(c)!.api.removePortForward(id)
   return c.json({ ok: true })
 })
+
+// ---- Network settings (over the router's local app channel) ---------------------
+
+app.get("/api/network", async (c) => c.json(await current(c)!.api.network()))
+
+/** PUT /api/network/<part>: each body is checked by the same parser the static demo uses. */
+const networkRoutes: [string, (body: Record<string, unknown>) => unknown, (api: DecoApi, v: any) => Promise<unknown>][] = [
+  ["wan", parseWanUpdate, (api, v) => api.setWan(v)],
+  ["vlan", parseVlanUpdate, (api, v) => api.setVlan(v)],
+  ["ipv6", parseIpv6Update, (api, v) => api.setIpv6(v)],
+  ["lan", parseLanUpdate, (api, v) => api.setLan(v)],
+  ["dhcp", parseDhcpUpdate, (api, v) => api.setDhcp(v)],
+  ["upnp", (b) => (typeof b.enable === "boolean" ? b.enable : null), (api, v) => api.setUpnp(v)],
+  ["dmz", parseDmzUpdate, (api, v) => api.setDmz(v)],
+  ["ddns", parseDdnsUpdate, (api, v) => api.setDdns(v)],
+  ["mode", parseMode, (api, v) => api.setMode(v)],
+]
+for (const [part, parse, apply] of networkRoutes) {
+  app.put(`/api/network/${part}`, async (c) => {
+    const value = parse(await jsonBody(c))
+    if (value === null) return fail(c, 400, "bad_request", "Invalid settings")
+    const result = await apply(current(c)!.api, value)
+    return c.json(result ?? { ok: true })
+  })
+}
 
 // ---- Dashboard-side labels (names and notes the router does not keep) ----
 

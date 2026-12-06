@@ -1,6 +1,27 @@
 import { useSyncExternalStore } from "react"
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import type { BlockedClient, FirmwareJob, FirmwareNode, LabelUpdate, LogsResponse, Overview, PortForwardInput, PortForwardState, Reservation, SessionInfo, TimeSettings, WifiUpdate } from "../../shared/types"
+import type {
+  BlockedClient,
+  DdnsUpdate,
+  DhcpUpdate,
+  FirmwareJob,
+  FirmwareNode,
+  Ipv6Update,
+  LabelUpdate,
+  LanUpdate,
+  LogsResponse,
+  ModeChange,
+  NetworkSettings,
+  Overview,
+  PortForwardInput,
+  PortForwardState,
+  Reservation,
+  SessionInfo,
+  TimeSettings,
+  VlanUpdate,
+  WanUpdate,
+  WifiUpdate,
+} from "../../shared/types"
 
 export class ApiError extends Error {
   constructor(
@@ -71,6 +92,18 @@ export const api = {
   addPortForward: (r: PortForwardInput) => http("/api/port-forwarding", { json: r }),
   modifyPortForward: (id: string, r: PortForwardInput) => http(`/api/port-forwarding/${encodeURIComponent(id)}`, { method: "PUT", json: r }),
   removePortForward: (id: string) => http(`/api/port-forwarding/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  /** checks the TP-Link account e-mail with the router's local app channel and keeps it; null forgets it */
+  setAccount: (email: string | null) => http("/api/account", { method: "PUT", json: { email } }),
+  network: () => http<NetworkSettings>("/api/network"),
+  setWan: (u: WanUpdate) => http("/api/network/wan", { method: "PUT", json: u }),
+  setVlan: (u: VlanUpdate) => http("/api/network/vlan", { method: "PUT", json: u }),
+  setIpv6: (u: Ipv6Update) => http("/api/network/ipv6", { method: "PUT", json: u }),
+  setLan: (u: LanUpdate) => http("/api/network/lan", { method: "PUT", json: u }),
+  setDhcp: (u: DhcpUpdate) => http("/api/network/dhcp", { method: "PUT", json: u }),
+  setUpnp: (enable: boolean) => http("/api/network/upnp", { method: "PUT", json: { enable } }),
+  setDmz: (u: { enable: boolean; ip?: string }) => http("/api/network/dmz", { method: "PUT", json: u }),
+  setDdns: (u: DdnsUpdate) => http("/api/network/ddns", { method: "PUT", json: u }),
+  setMode: (mode: string) => http<ModeChange>("/api/network/mode", { method: "PUT", json: { mode } }),
 }
 
 // ---- Rolling history of totals, kept for the whole browser session --------
@@ -211,6 +244,22 @@ export function useReservations() {
  */
 export function usePortForwards() {
   return useQuery({ queryKey: ["port-forwarding"], queryFn: api.portForwards, staleTime: 60_000, retry: false, refetchOnWindowFocus: false })
+}
+
+/**
+ * WAN, LAN, DHCP, IPv6, UPnP, DMZ, DDNS and operation mode. Read in one go over the local app
+ * channel; never retried on its own (a rejected account must not be tried again). Polls while a
+ * DDNS name is still being registered.
+ */
+export function useNetwork() {
+  return useQuery({
+    queryKey: ["network"],
+    queryFn: api.network,
+    staleTime: 60_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchInterval: (q) => (q.state.data?.ddns?.enable && q.state.data.ddns.status === "connecting" ? 3000 : false),
+  })
 }
 
 /** Runs a mutation that changes the router, then refreshes the given lists and the overview. */
