@@ -6,7 +6,10 @@ import tailwindcss from "@tailwindcss/vite"
 // Override to run a second dev server next to the default one (see .claude/launch.json).
 const API = process.env.API_URL ?? "http://localhost:8080"
 
-export default defineConfig({
+// `npm run build:demo`: a static build with the demo router running in the browser,
+// for GitHub Pages or any static host. DEMO_BASE is the path it is served under.
+export default defineConfig(({ mode }) => ({
+  base: mode === "demo" ? (process.env.DEMO_BASE ?? "/") : "/",
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: { "@": path.resolve(import.meta.dirname, "./src") },
@@ -23,4 +26,4 @@ export default defineConfig({
       },
     },
   },
-})
+}))

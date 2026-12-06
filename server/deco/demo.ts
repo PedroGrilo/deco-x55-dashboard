@@ -1,7 +1,6 @@
 import type { BlockedClient, Client, DecoNode, FirmwareJob, FirmwareNode, IotNetwork, LogsResponse, Overview, Reservation, TimeSettings, WifiBand, WifiUpdate } from "../../shared/types.ts"
 import { timezoneOffset } from "../../shared/timezones.ts"
-import { sleep, type DecoApi } from "./api.ts"
-import { DecoError } from "./transport.ts"
+import { DecoError, sleep, type DecoApi } from "./common.ts"
 
 /** Fake router used when logging in with host "demo" — handy to try the UI. */
 export class DemoDecoApi implements DecoApi {

@@ -98,8 +98,9 @@ export function AppShell() {
   async function logout() {
     await api.logout().catch(() => {})
     resetHistory()
-    qc.clear()
-    await qc.invalidateQueries({ queryKey: ["session"] })
+    // Keep the session query itself: the app is subscribed to it, and refetching it is what brings back the login screen.
+    qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "session" })
+    await qc.refetchQueries({ queryKey: ["session"] })
   }
 
   return (

@@ -1,4 +1,5 @@
 import { Agent, fetch, type Headers } from "undici"
+import { DecoError } from "./common.ts"
 import { aesDecrypt, aesEncrypt, md5Hex, parseRsaKey, randomDigits, rsaEncrypt, type RsaKey } from "./crypto.ts"
 
 // Deco routers serve the local API over HTTPS with a self-signed certificate.
@@ -6,22 +7,11 @@ const insecureAgent = new Agent({ connect: { rejectUnauthorized: false }, header
 /** For requests the router answers only after talking to TP-Link's servers (firmware checks). */
 const slowAgent = new Agent({ connect: { rejectUnauthorized: false }, headersTimeout: 60_000, bodyTimeout: 60_000 })
 
+export { DecoError }
+
 export interface RequestOptions {
   /** allow up to 60 s for the answer instead of 15 s */
   slow?: boolean
-}
-
-/** `key` is a stable id the dashboard translates; `message` is the English fallback. */
-export class DecoError extends Error {
-  constructor(
-    public key: string,
-    message: string,
-    public status = 502,
-    public code?: number,
-    public params: Record<string, string | number> = {},
-  ) {
-    super(message)
-  }
 }
 
 /** Normalises "192.168.1.254", "http://x" or "https://x/" into a base URL. */

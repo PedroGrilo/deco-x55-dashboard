@@ -1,0 +1,174 @@
+/**
+ * Static demo build (VITE_STATIC_DEMO): there is no server, so every /api call is
+ * answered here, in the browser, by the same fake router and helpers the server
+ * uses for its "demo" login. Nothing leaves the page; edits last until it is reloaded.
+ */
+import type { LatencyInfo, SessionInfo } from "../../shared/types"
+import { DemoDecoApi } from "../../server/deco/demo.ts"
+import { DecoError } from "../../server/deco/common.ts"
+import { RouterMemory, emptyRouter, parseLabel, type MemoryFile, type RouterData } from "../../server/memory.ts"
+import { Tracker } from "../../server/events.ts"
+import { ApiError } from "./api"
+
+const memoryFile: MemoryFile = (() => {
+  const routers: Record<string, RouterData> = {}
+  return { router: (key) => (routers[key] ??= emptyRouter()), changed: () => {} }
+})()
+
+// ---- Fake Internet latency (the server measures TCP connect time) -------------
+
+const TARGETS = ["1.1.1.1:443", "8.8.8.8:443"]
+let latest: LatencyInfo["targets"] = TARGETS.map((host) => ({ host, ms: null }))
+let history: LatencyInfo["history"] = []
+let lastSample = 0
+
+function fakeLatency(): LatencyInfo {
+  const now = Date.now()
+  if (now - lastSample > 20_000) {
+    lastSample = now
+    const base = 9 + Math.sin(now / 600_000) * 2
+    latest = TARGETS.map((host, i) => ({ host, ms: Math.round((base + i * 3 + Math.random() * 4) * 10) / 10 }))
+    history = [...history.slice(-179), { t: now, ms: Math.min(...latest.map((l) => l.ms!)) }]
+  }
+  return { targets: latest, history }
+}
+
+const router = new DemoDecoApi()
+const tracker = new Tracker(fakeLatency)
+const memory = new RouterMemory(memoryFile, "demo", 30)
+let signedIn = true
+
+// ---- Request handling, mirroring server/index.ts for the demo router ---------
+
+const MAC = /^[0-9A-F]{2}(-[0-9A-F]{2}){5}$/
+const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/
+
+function fail(status: number, key: string, message: string): never {
+  throw new ApiError(message, status, key)
+}
+
+function mac(v: unknown): string {
+  const m = typeof v === "string" ? decodeURIComponent(v).toUpperCase().replace(/:/g, "-") : ""
+  return MAC.test(m) ? m : fail(400, "bad_request", "Invalid MAC address")
+}
+
+const lanIp = (v: unknown): string => (typeof v === "string" && IPV4.test(v) ? v : fail(400, "bad_request", "Invalid MAC or IP address"))
+
+const overview = async () => memory.relabelEvents(tracker.apply(memory.apply(await router.overview())))
+
+type Body = Record<string, unknown>
+type Handler = (params: string[], body: Body) => unknown | Promise<unknown>
+
+const routes: [method: string, pattern: RegExp, handler: Handler][] = [
+  ["GET", /^session$/, (): SessionInfo => ({
+    authenticated: signedIn,
+    host: signedIn ? "demo" : undefined,
+    demo: signedIn || undefined,
+    defaultHost: "demo",
+    allowDemo: true,
+    lockHost: false,
+    rawConsole: false,
+    storage: "memory",
+  })],
+  ["POST", /^login$/, async () => {
+    // Any address and password work: there is only the demo router here.
+    await router.login()
+    signedIn = true
+    return { ok: true, host: "demo", demo: true }
+  }],
+  ["POST", /^logout$/, () => {
+    signedIn = false
+    return { ok: true }
+  }],
+  ["GET", /^overview$/, overview],
+  ["GET", /^logs$/, () => router.logs()],
+  ["POST", /^wifi$/, async (_, b) => {
+    await router.updateWifi(b as never)
+    return { ok: true }
+  }],
+  ["POST", /^reboot$/, () => ({ ok: true })],
+  ["POST", /^clients\/forget$/, async (_, b) => {
+    const macs = Array.isArray(b.macs) ? b.macs.map(mac) : undefined
+    const online = new Set((await router.overview()).clients.map((c) => c.mac))
+    return { ok: true, forgotten: memory.forget(macs, online) }
+  }],
+  ["POST", /^clients\/([^/]+)\/rename$/, async ([m], b) => {
+    const name = typeof b.name === "string" ? b.name.trim() : ""
+    if (!name || name.length > 64) fail(400, "bad_request", "Invalid name")
+    await router.renameClient(mac(m), name)
+    memory.labelClient(mac(m), { name: null })
+    return { ok: true }
+  }],
+  ["POST", /^clients\/([^/]+)\/block$/, async ([m]) => {
+    const known = memory.apply(await router.overview()).clients.find((c) => c.mac === mac(m))
+    await router.block({ mac: mac(m), name: known?.routerName ?? known?.name ?? mac(m), clientType: known?.clientType ?? "other" })
+    return { ok: true }
+  }],
+  ["POST", /^clients\/([^/]+)\/unblock$/, async ([m]) => {
+    await router.unblock(mac(m))
+    return { ok: true }
+  }],
+  ["PATCH", /^clients\/([^/]+)$/, ([m], b) => {
+    const label = parseLabel(b) ?? fail(400, "bad_request", "Invalid name or note")
+    memory.labelClient(mac(m), label)
+    return { ok: true }
+  }],
+  ["PATCH", /^nodes\/([^/]+)$/, ([m], b) => {
+    const label = parseLabel(b) ?? fail(400, "bad_request", "Invalid name or note")
+    memory.labelNode(mac(m), label)
+    return { ok: true }
+  }],
+  ["GET", /^blocked$/, () => router.blocked()],
+  ["GET", /^reservations$/, () => router.reservations()],
+  ["POST", /^reservations$/, async (_, b) => {
+    await router.addReservation({ mac: mac(b.mac), ip: lanIp(b.ip) })
+    return { ok: true }
+  }],
+  ["PUT", /^reservations\/([^/]+)$/, async ([m], b) => {
+    await router.modifyReservation(mac(m), lanIp(b.ip))
+    return { ok: true }
+  }],
+  ["DELETE", /^reservations\/([^/]+)$/, async ([m]) => {
+    await router.removeReservation(mac(m))
+    return { ok: true }
+  }],
+  ["DELETE", /^events$/, () => {
+    tracker.clearEvents()
+    return { ok: true }
+  }],
+  ["GET", /^time$/, () => router.time()],
+  ["POST", /^time$/, async (_, b) => {
+    if (typeof b.continent !== "string" || typeof b.region !== "string") fail(400, "bad_request", "Invalid time zone")
+    await router.setTime(b.continent, b.region)
+    return { ok: true }
+  }],
+  ["GET", /^firmware$/, () => router.firmwareJob()],
+  ["POST", /^firmware\/check$/, async () => ({ nodes: await router.firmwareCheck() })],
+  ["POST", /^firmware\/upgrade$/, async () => {
+    await router.firmwareStart()
+    return { ok: true }
+  }],
+  ["POST", /^raw$/, () => fail(403, "raw_disabled", "The API console is disabled")],
+]
+
+const PUBLIC = new Set(["session", "login", "logout"])
+
+export async function demoHttp<T>(path: string, method: string, json: unknown): Promise<T> {
+  const p = path.replace(/^\/api\//, "")
+  const body = json && typeof json === "object" && !Array.isArray(json) ? (json as Body) : {}
+  // A short pause, so loading states look like they do against a real router.
+  await new Promise((r) => setTimeout(r, 60 + Math.random() * 120))
+  if (!signedIn && !PUBLIC.has(p)) fail(401, "unauthenticated", "Not signed in")
+  for (const [m, re, handler] of routes) {
+    const match = m === method && re.exec(p)
+    if (!match) continue
+    try {
+      // Hand out copies, like JSON over the wire would.
+      return structuredClone(await handler(match.slice(1), body)) as T
+    } catch (err) {
+      if (err instanceof DecoError) throw new ApiError(err.message, err.status, err.key, err.params)
+      throw err
+    }
+  }
+  return fail(404, "not_found", "Not found")
+}

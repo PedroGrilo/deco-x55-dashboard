@@ -17,44 +17,16 @@ import type {
   WifiUpdate,
 } from "../../shared/types.ts"
 import { timezoneOffset } from "../../shared/timezones.ts"
-import { DecoError, DecoTransport } from "./transport.ts"
+import { DecoError, sleep, type DecoApi } from "./common.ts"
+import { DecoTransport } from "./transport.ts"
 
-export interface DecoApi {
-  readonly host: string
-  readonly demo: boolean
-  login(): Promise<void>
-  overview(): Promise<Overview>
-  updateWifi(update: WifiUpdate): Promise<void>
-  reboot(macs?: string[]): Promise<void>
-  logs(): Promise<LogsResponse>
-  time(): Promise<TimeSettings>
-  setTime(continent: string, region: string): Promise<void>
-  /** asks the router to look for new firmware for every Deco */
-  firmwareCheck(): Promise<FirmwareNode[]>
-  /** starts downloading and installing the available firmware; follow it with firmwareJob() */
-  firmwareStart(): Promise<void>
-  firmwareJob(): FirmwareJob
-  /** writes the name on the router itself (the Deco app shows it too); the client must be online */
-  renameClient(mac: string, name: string): Promise<void>
-  blocked(): Promise<BlockedClient[]>
-  block(client: BlockedClient): Promise<void>
-  unblock(mac: string): Promise<void>
-  reservations(): Promise<Reservation[]>
-  addReservation(r: Reservation): Promise<void>
-  /** gives an existing reservation a new IP */
-  modifyReservation(mac: string, ip: string): Promise<void>
-  removeReservation(mac: string): Promise<void>
-  raw(path: string, payload: unknown): Promise<unknown>
-  logout(): Promise<void>
-}
+export { sleep, type DecoApi }
 
 /** Snapshots younger than this are served as they are. */
 const FRESH_MS = 2500
 /** Older ones are still served while a refresh runs; past this the caller waits. */
 const STALE_MS = 30_000
 const SLOW_MS = 30_000
-
-export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 type Raw = Record<string, any>
 
@@ -77,6 +49,10 @@ async function reservationErrors<T>(p: Promise<T>): Promise<T> {
   try {
     return await p
   } catch (err) {
+    // The X55 answers a duplicate IP with -2401 rather than the IP_CONFLICT name other models use.
+    if (err instanceof DecoError && err.key === "router_error" && Number(err.params.code) === -2401) {
+      throw new DecoError("ip_conflict", "That IP is already used or reserved", 409)
+    }
     if (err instanceof DecoError && err.key === "router_error" && /IP_CONFLICT/.test(String(err.params.code))) {
       const lan = /LAN_IP/.test(String(err.params.code))
       throw new DecoError(lan ? "ip_is_router" : "ip_conflict", lan ? "That IP is the router's own address" : "That IP is already used or reserved", 409)

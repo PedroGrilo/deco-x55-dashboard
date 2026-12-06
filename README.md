@@ -163,15 +163,24 @@ This starts the API server on `:8080` and Vite on `:5173` (with `/api` proxied t
 
 Other scripts: `npm run typecheck`, `npm run build` (outputs `dist/` and `dist-server/`), `npm start` (serves the production build).
 
+### Static demo (GitHub Pages, Vercel)
+
+`npm run build:demo` builds the dashboard with the demo router running in the browser: no server, no real router, and nothing leaves the page (edits last until it is reloaded). The output in `dist-demo/` can go on any static host; `npm run preview:demo` serves it locally.
+
+- **GitHub Pages:** `.github/workflows/demo.yml` publishes it on every push to `main`. Turn it on once in *Settings → Pages → Source: GitHub Actions*; it is then at `https://<user>.github.io/<repo>/`. Set `DEMO_BASE` (e.g. `/deco-x55-dashboard/`) when building it yourself for a sub-path.
+- **Vercel:** import the repository; `vercel.json` already sets the build command, the output folder and the rewrite that lets deep links work.
+
 **Stack:** React 19, Vite, Tailwind CSS v4, shadcn/ui with components and styling from [Spell UI](https://spell.sh), TanStack Query and Recharts on the frontend; Node.js and Hono on the backend.
 
 ```
 server/          API server (Hono)
   deco/          Deco protocol: crypto, transport, API mapping, demo data
   security.ts    host validation, rate limiting, input validation
-  tracker.ts     latency probes, derived events, estimated usage
+  memory.ts      custom names, notes and remembered clients (store.ts saves them to disk)
+  events.ts      derived events and estimated usage (tracker.ts adds latency probes)
 shared/          types shared by server and frontend
 src/             React app (pages, components, i18n dictionaries)
+  lib/demo-api.ts  /api answered in the browser, for the static demo build
 ```
 
 ## How it works

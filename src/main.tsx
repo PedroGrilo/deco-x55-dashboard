@@ -21,7 +21,7 @@ createRoot(document.getElementById("root")!).render(
       <I18nProvider>
         <QueryClientProvider client={queryClient}>
           <TooltipProvider delayDuration={200}>
-            <BrowserRouter>
+            <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, "")}>
               <App />
             </BrowserRouter>
             <Toaster position="bottom-right" closeButton />

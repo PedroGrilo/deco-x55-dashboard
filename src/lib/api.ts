@@ -17,6 +17,8 @@ export class ApiError extends Error {
 async function http<T>(path: string, init?: { method?: string; json?: unknown }): Promise<T> {
   const hasBody = init?.json !== undefined
   const method = init?.method ?? (hasBody ? "POST" : "GET")
+  // Static demo build: no server, the fake router runs in the page (removed from the normal build).
+  if (import.meta.env.VITE_STATIC_DEMO) return (await import("./demo-api")).demoHttp<T>(path, method, init?.json)
   const mutation = method !== "GET" && method !== "HEAD"
   let res: Response
   try {
