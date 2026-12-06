@@ -3,10 +3,10 @@
   "configurations": [
     {
       "name": "deco-dev",
-      "runtimeExecutable": "npm",
+      "runtimeExecutable": "sh",
       "runtimeArgs": [
-        "run",
-        "dev"
+        "-c",
+        "PORT=8080 npm run dev"
       ],
       "port": 5173
     },
@@ -18,6 +18,15 @@
         "PORT=8081 API_URL=http://localhost:8081 WEB_PORT=5174 DATA_DIR=./.data-alt npx concurrently -k -n server,web \"npm:dev:server\" \"vite --bypass-lock\""
       ],
       "port": 5174
+    },
+    {
+      "name": "deco-demo-static",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "export DEMO_BASE=/deco-x55-dashboard/ && npm run build:demo && npx vite preview --mode demo --outDir dist-demo --port 4173 --strictPort"
+      ],
+      "port": 4173
     }
   ]
 }
