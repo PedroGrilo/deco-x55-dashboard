@@ -94,6 +94,47 @@ docker compose down --rmi all --volumes
 
 </details>
 
+<details>
+<summary><strong>Prebuilt image (Portainer, no clone)</strong></summary>
+
+Every push to `main` publishes a ready-made image for amd64 and arm64 to `ghcr.io/pedrogrilo/tplink-deco-dashboard:latest`. In Portainer, go to **Stacks → Add stack → Web editor**, paste the stack below and adjust `DECO_HOST`. To update, open the stack and click **Update the stack** with **Re-pull image** on.
+
+```yaml
+services:
+  deco-dashboard:
+    image: ghcr.io/pedrogrilo/tplink-deco-dashboard:latest
+    container_name: deco-dashboard
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      DECO_HOST: "192.168.1.254"
+      SESSION_TTL_HOURS: "12"
+      ALLOW_DEMO: "false"
+      LATENCY_TARGETS: "1.1.1.1:443,8.8.8.8:443"
+      LOCK_HOST: "false"
+      ALLOW_RAW: "true"
+      TRUST_PROXY: "false"
+      COOKIE_SECURE: "false"
+      FORGET_AFTER_DAYS: "30"
+    volumes:
+      - deco-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  deco-data:
+```
+
+All options are described under [Configuration](#configuration).
+
+</details>
+
 ### Run without Docker
 
 Requires Node.js 22 or newer.

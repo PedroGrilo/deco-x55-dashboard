@@ -1,7 +1,8 @@
 services:
   deco-dashboard:
+    # Remove "build: ." to use the prebuilt image (e.g. in a Portainer stack)
     build: .
-    image: tplink-deco-dashboard:latest
+    image: ghcr.io/pedrogrilo/tplink-deco-dashboard:latest
     container_name: deco-dashboard
     restart: unless-stopped
     ports:
