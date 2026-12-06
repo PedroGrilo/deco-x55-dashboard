@@ -31,6 +31,9 @@ export function normaliseHost(input: string): string {
   return h
 }
 
+/** Requests in flight at once; the Deco answers each one slowly, so a few in parallel cut the wait. */
+const MAX_PARALLEL = Math.min(8, Math.max(1, Number(process.env.DECO_PARALLEL ?? 4) || 1))
+
 const FORM = "application/x-www-form-urlencoded; charset=UTF-8"
 
 interface LoginState {
@@ -50,7 +53,9 @@ export class DecoTransport {
   private signKey?: RsaKey
   private seq = 0
   private session?: LoginState
-  private queue: Promise<unknown> = Promise.resolve()
+  private loggingIn?: Promise<void>
+  private active = 0
+  private waiting: (() => void)[] = []
 
   constructor(
     host: string,
@@ -198,23 +203,50 @@ export class DecoTransport {
     console.log(`[deco] login OK em ${this.base}; cookies: ${pairs.map((p) => p.split("=")[0]).join(", ") || "(nenhum)"}`)
   }
 
-  /** Sends an encrypted request. Serialised, with one automatic re-login on expiry. */
-  request<T = unknown>(path: string, payload: unknown, opts: RequestOptions = {}): Promise<T> {
-    const run = async () => {
-      if (!this.session) await this.login()
+  /** Shared by every request that finds no session, so a burst of them logs in once. */
+  private relogin(stale?: LoginState): Promise<void> {
+    // Someone else already replaced the session we failed with: just use theirs.
+    if (stale && this.session && this.session !== stale) return Promise.resolve()
+    this.loggingIn ??= this.login().finally(() => (this.loggingIn = undefined))
+    return this.loggingIn
+  }
+
+  private async acquire() {
+    if (this.active < MAX_PARALLEL) {
+      this.active++
+      return
+    }
+    await new Promise<void>((r) => this.waiting.push(r))
+  }
+
+  private release() {
+    const next = this.waiting.shift()
+    if (next) next()
+    else this.active--
+  }
+
+  /**
+   * Sends an encrypted request, with one automatic re-login on expiry. Up to
+   * MAX_PARALLEL run at once (DECO_PARALLEL=1 sends them one by one).
+   */
+  async request<T = unknown>(path: string, payload: unknown, opts: RequestOptions = {}): Promise<T> {
+    await this.acquire()
+    try {
+      if (this.loggingIn) await this.loggingIn
+      if (!this.session) await this.relogin()
+      const used = this.session
       try {
         return await this.send<T>(path, payload, opts)
       } catch (err) {
         if (err instanceof DecoError && (err.status === 401 || err.code === -40401)) {
-          await this.login()
+          await this.relogin(used)
           return await this.send<T>(path, payload, opts)
         }
         throw err
       }
+    } finally {
+      this.release()
     }
-    const p = this.queue.then(run, run)
-    this.queue = p.catch(() => undefined)
-    return p
   }
 
   private async send<T>(path: string, payload: unknown, opts: RequestOptions = {}): Promise<T> {

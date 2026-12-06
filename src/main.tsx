@@ -6,12 +6,14 @@ import { ThemeProvider } from "@/components/theme"
 import { I18nProvider } from "@/lib/i18n"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { Toaster } from "@/components/ui/sonner"
+import { prefetchOverview } from "@/lib/api"
 import App from "./App"
 import "./index.css"
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { refetchOnWindowFocus: true, staleTime: 2000 } },
 })
+prefetchOverview(queryClient)
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

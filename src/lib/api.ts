@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react"
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { BlockedClient, FirmwareJob, FirmwareNode, LabelUpdate, LogsResponse, Overview, Reservation, SessionInfo, TimeSettings, WifiUpdate } from "../../shared/types"
 
 export class ApiError extends Error {
@@ -133,14 +133,21 @@ export function useSession() {
   return useQuery({ queryKey: ["session"], queryFn: api.session, staleTime: 30_000 })
 }
 
+const fetchOverview = async () => {
+  const o = await api.overview()
+  pushSample(o)
+  return o
+}
+
+/** Asks for the overview alongside the session check instead of after it (a 401 here is simply ignored). */
+export function prefetchOverview(qc: QueryClient) {
+  void qc.prefetchQuery({ queryKey: ["overview"], queryFn: fetchOverview, retry: false })
+}
+
 export function useOverview() {
   return useQuery({
     queryKey: ["overview"],
-    queryFn: async () => {
-      const o = await api.overview()
-      pushSample(o)
-      return o
-    },
+    queryFn: fetchOverview,
     refetchInterval: getRefreshMs(),
     refetchIntervalInBackground: false,
     retry: noRetryOnAuth,

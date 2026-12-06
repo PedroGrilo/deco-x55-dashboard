@@ -1,18 +1,40 @@
+import { Suspense, lazy, useEffect } from "react"
 import { Navigate, Route, Routes } from "react-router-dom"
 import { useSession } from "@/lib/api"
 import { AppShell } from "@/components/layout/AppShell"
 import { Spinner } from "@/components/spinner"
-import LoginPage from "@/pages/Login"
-import DashboardPage from "@/pages/Dashboard"
-import ClientsPage from "@/pages/Clients"
-import DevicesPage from "@/pages/Devices"
-import WifiPage from "@/pages/Wifi"
-import InternetPage from "@/pages/Internet"
-import ActivityPage from "@/pages/Activity"
-import SystemPage from "@/pages/System"
+
+// One chunk per page: the login screen and the first page don't pay for charts and dialogs they don't show.
+const pages = {
+  dashboard: () => import("@/pages/Dashboard"),
+  clients: () => import("@/pages/Clients"),
+  devices: () => import("@/pages/Devices"),
+  wifi: () => import("@/pages/Wifi"),
+  internet: () => import("@/pages/Internet"),
+  activity: () => import("@/pages/Activity"),
+  system: () => import("@/pages/System"),
+}
+const LoginPage = lazy(() => import("@/pages/Login"))
+const DashboardPage = lazy(pages.dashboard)
+const ClientsPage = lazy(pages.clients)
+const DevicesPage = lazy(pages.devices)
+const WifiPage = lazy(pages.wifi)
+const InternetPage = lazy(pages.internet)
+const ActivityPage = lazy(pages.activity)
+const SystemPage = lazy(pages.system)
+
+/** Once signed in and idle, fetch the other pages so switching between them is instant. */
+function usePrefetchPages(enabled: boolean) {
+  useEffect(() => {
+    if (!enabled) return
+    const id = setTimeout(() => Object.values(pages).forEach((load) => void load().catch(() => {})), 1500)
+    return () => clearTimeout(id)
+  }, [enabled])
+}
 
 export default function App() {
   const session = useSession()
+  usePrefetchPages(!!session.data?.authenticated)
 
   if (session.isPending) {
     return (
@@ -24,9 +46,11 @@ export default function App() {
 
   if (!session.data?.authenticated) {
     return (
-      <Routes>
-        <Route path="*" element={<LoginPage defaultHost={session.data?.defaultHost ?? "192.168.1.254"} allowDemo={session.data?.allowDemo ?? true} lockHost={session.data?.lockHost} />} />
-      </Routes>
+      <Suspense fallback={null}>
+        <Routes>
+          <Route path="*" element={<LoginPage defaultHost={session.data?.defaultHost ?? "192.168.1.254"} allowDemo={session.data?.allowDemo ?? true} lockHost={session.data?.lockHost} />} />
+        </Routes>
+      </Suspense>
     )
   }
 

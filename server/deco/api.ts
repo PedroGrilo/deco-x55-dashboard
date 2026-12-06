@@ -48,6 +48,12 @@ export interface DecoApi {
   logout(): Promise<void>
 }
 
+/** Snapshots younger than this are served as they are. */
+const FRESH_MS = 2500
+/** Older ones are still served while a refresh runs; past this the caller waits. */
+const STALE_MS = 30_000
+const SLOW_MS = 30_000
+
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 type Raw = Record<string, any>
@@ -143,7 +149,15 @@ function mapIot(n: Raw | undefined): IotNetwork | null {
 export class RealDecoApi implements DecoApi {
   readonly demo = false
   private t: DecoTransport
-  private cache?: { at: number; data: Promise<Overview> }
+  private cache?: { at: number; data: Overview }
+  private inflight?: Promise<Overview>
+  /** bumped by every change, so a fetch that started before it is not cached */
+  private gen = 0
+  private slow?: { at: number; wan: Raw | null; wlan: Raw | null }
+  private perf?: { at: number; value: Raw }
+  private perfInflight?: Promise<void>
+  /** Deco MACs as the router spells them, from the last device list */
+  private nodeMacs: string[] = []
   private job: FirmwareJob = { phase: "idle", progress: 0 }
 
   constructor(host: string, password: string) {
@@ -171,36 +185,105 @@ export class RealDecoApi implements DecoApi {
     }
   }
 
+  /**
+   * Stale-while-revalidate: the router answers slowly (about a second per request), so the dashboard gets the last snapshot straight away
+   * and a refresh runs in the background. Only a missing or old snapshot is waited for.
+   */
   overview(): Promise<Overview> {
-    // Small cache so several open tabs don't hammer the router.
-    if (this.cache && Date.now() - this.cache.at < 2500) return this.cache.data
-    const data = this.fetchOverview()
-    this.cache = { at: Date.now(), data }
-    data.catch(() => (this.cache = undefined))
-    return data
+    const age = this.cache ? Date.now() - this.cache.at : Infinity
+    if (age < FRESH_MS) return Promise.resolve(this.cache!.data)
+    const refresh = this.refresh()
+    if (age < STALE_MS) {
+      refresh.catch(() => {})
+      return Promise.resolve(this.cache!.data)
+    }
+    return refresh
+  }
+
+  private refresh(): Promise<Overview> {
+    if (this.inflight) return this.inflight
+    const gen = this.gen
+    const p = this.fetchOverview()
+      .then((data) => {
+        // A change made while this was running may not be in it: keep it out of the cache.
+        if (gen === this.gen) this.cache = { at: Date.now(), data }
+        return data
+      })
+      .finally(() => {
+        if (this.inflight === p) this.inflight = undefined
+      })
+    this.inflight = p
+    return p
+  }
+
+  /** After a change on the router: the next overview waits for fresh data. */
+  private invalidate(slowToo = false) {
+    this.gen++
+    this.cache = undefined
+    this.inflight = undefined
+    if (slowToo) this.slow = undefined
+  }
+
+  /** WAN and Wi-Fi settings rarely change: read them every SLOW_MS instead of on every poll. */
+  private async slowReads(): Promise<{ wan: Raw | null; wlan: Raw | null }> {
+    if (this.slow && Date.now() - this.slow.at < SLOW_MS) return this.slow
+    const [wan, wlan] = await Promise.all([
+      this.optional(this.read<Raw>("admin/network?form=wan_ipv4")),
+      this.optional(this.read<Raw>("admin/wireless?form=wlan")),
+    ])
+    // Don't keep a failed read for long.
+    this.slow = { at: wan && wlan ? Date.now() : Date.now() - SLOW_MS + FRESH_MS, wan, wlan }
+    return this.slow
+  }
+
+  /**
+   * CPU/memory: the Deco takes 3-4 s to answer this one (it samples before replying),
+   * so it never holds up a snapshot. It is refreshed on its own and the latest value is used.
+   */
+  private latestPerf(): Raw | null {
+    if (!this.perfInflight && (!this.perf || Date.now() - this.perf.at > FRESH_MS)) {
+      this.perfInflight = this.optional(this.read<Raw>("admin/network?form=performance"))
+        .then((value) => {
+          if (value) this.perf = { at: Date.now(), value }
+        })
+        .finally(() => (this.perfInflight = undefined))
+    }
+    return this.perf?.value ?? null
+  }
+
+  private clientList(mac: string) {
+    return this.optional(this.read<Raw>("admin/client?form=client_list", { device_mac: mac }))
   }
 
   private async fetchOverview(): Promise<Overview> {
-    const devices = await this.read<Raw>("admin/device?form=device_list")
+    const perfRaw = this.latestPerf()
+    const slowP = this.slowReads()
+    // The set of Decos rarely changes: ask the ones seen last time for their clients
+    // while the device list is still on its way, instead of after it.
+    const early = new Map(this.nodeMacs.map((mac) => [mac, this.clientList(mac)]))
+    const devices = await this.read<Raw>("admin/device?form=device_list").catch((err) => {
+      slowP.catch(() => {})
+      throw err
+    })
     const rawNodes: Raw[] = devices?.device_list ?? []
     const nodes: DecoNode[] = rawNodes.map(mapNode)
+    this.nodeMacs = rawNodes.map((d) => String(d.mac))
 
-    // Ask each Deco for its own clients so we know who is attached where.
+    // Ask each Deco for its own clients so we know who is attached where (new Decos now).
+    const [perClient, { wan: wanRaw, wlan: wlanRaw }] = await Promise.all([
+      Promise.all(rawNodes.map((d) => early.get(String(d.mac)) ?? this.clientList(d.mac))),
+      slowP,
+    ])
     const byMac = new Map<string, Client>()
-    for (const d of rawNodes) {
-      const res = await this.optional(this.read<Raw>("admin/client?form=client_list", { device_mac: d.mac }))
-      for (const c of res?.client_list ?? []) byMac.set(normMac(c.mac), mapClient(c, normMac(d.mac)))
-    }
+    rawNodes.forEach((d, i) => {
+      for (const c of perClient[i]?.client_list ?? []) byMac.set(normMac(c.mac), mapClient(c, normMac(d.mac)))
+    })
     if (byMac.size === 0) {
       const res = await this.optional(this.read<Raw>("admin/client?form=client_list", { device_mac: "default" }))
       for (const c of res?.client_list ?? []) byMac.set(normMac(c.mac), mapClient(c))
     }
     const clients = [...byMac.values()]
     for (const n of nodes) n.clientCount = clients.filter((c) => c.nodeMac === n.mac && c.online).length
-
-    const wanRaw = await this.optional(this.read<Raw>("admin/network?form=wan_ipv4"))
-    const perfRaw = await this.optional(this.read<Raw>("admin/network?form=performance"))
-    const wlanRaw = await this.optional(this.read<Raw>("admin/wireless?form=wlan"))
 
     const master = nodes.find((n) => n.role === "master")
     const wan: WanInfo | null = wanRaw
@@ -241,7 +324,7 @@ export class RealDecoApi implements DecoApi {
       if (u.password !== undefined) patch.password = toB64(u.password)
       if (u.enable5g !== undefined) patch.enable_5g = u.enable5g
       await this.t.request("admin/wireless?form=wlan", { operation: "write", params: { iot: { host: patch } } })
-      this.cache = undefined
+      this.invalidate(true)
       return
     }
     const bands = (u.bands ?? (["band2_4", "band5_1", "band5_2", "band6"] as BandKey[])).filter((b) => current?.[b]?.[u.network])
@@ -253,7 +336,7 @@ export class RealDecoApi implements DecoApi {
     const params: Raw = {}
     for (const b of bands) params[b] = { [u.network]: patch }
     await this.t.request("admin/wireless?form=wlan", { operation: "write", params })
-    this.cache = undefined
+    this.invalidate(true)
   }
 
   async reboot(macs?: string[]) {
@@ -304,7 +387,7 @@ export class RealDecoApi implements DecoApi {
 
   async firmwareCheck(): Promise<FirmwareNode[]> {
     const res = await this.t.request<Raw>("admin/cloud?form=firmware_status", { operation: "check" }, { slow: true })
-    this.cache = undefined
+    this.invalidate()
     const list: Raw[] = Array.isArray(res?.fw_list) ? res.fw_list : []
     return list.map((d) => {
       const node = mapNode(d)
@@ -352,7 +435,7 @@ export class RealDecoApi implements DecoApi {
     try {
       const res = await this.t.request<Raw>("admin/cloud?form=firmware_status", { operation: "upgrade" }, { slow: true })
       const ms = (num(res?.upgrade_time) + num(res?.reboot_time)) * 1000 || 5 * 60_000
-      this.cache = undefined
+      this.invalidate()
       this.job = { ...this.job, phase: "upgrading", progress: 100, readyAt: Date.now() + ms }
       setTimeout(() => {
         if (this.job.phase === "upgrading") this.job = { ...this.job, phase: "done" }
@@ -375,7 +458,7 @@ export class RealDecoApi implements DecoApi {
       operation: "write",
       params: { client_list: [{ mac: c.mac, name: toB64(name), user_set_name_type: true, client_type: c.client_type ?? "other" }] },
     })
-    this.cache = undefined
+    this.invalidate()
   }
 
   async blocked(): Promise<BlockedClient[]> {
@@ -393,12 +476,12 @@ export class RealDecoApi implements DecoApi {
       operation: "block",
       params: { client_list: [{ mac: normMac(c.mac), name: toB64(c.name || normMac(c.mac)), client_type: c.clientType || "other" }] },
     })
-    this.cache = undefined
+    this.invalidate()
   }
 
   async unblock(mac: string) {
     await this.t.request("admin/client?form=black_list", { operation: "unblock", params: { client_list: [normMac(mac)] } })
-    this.cache = undefined
+    this.invalidate()
   }
 
   private async rawReservations(): Promise<Raw[]> {

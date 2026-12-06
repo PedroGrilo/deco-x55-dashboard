@@ -211,6 +211,8 @@ app.post("/api/login", async (c) => {
     }
   }
   entries.set(key, entry)
+  // Start reading the router now: the dashboard asks for this right after signing in.
+  entry.api.overview().catch(() => {})
   if (sessions.size >= MAX_SESSIONS) {
     // Drop the least recently used session rather than growing without bound.
     const oldest = [...sessions].sort((a, b) => a[1].lastSeen - b[1].lastSeen)[0]
