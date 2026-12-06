@@ -98,8 +98,14 @@ const WPA_PASSPHRASE = /^[\x20-\x7e]{8,63}$/
 export function parseWifiUpdate(body: unknown): WifiUpdate | null {
   if (!body || typeof body !== "object") return null
   const b = body as Record<string, unknown>
-  if (b.network !== "host" && b.network !== "guest") return null
+  if (b.network !== "host" && b.network !== "guest" && b.network !== "iot") return null
   const u: WifiUpdate = { network: b.network }
+  if (b.network === "iot" && (b.bands !== undefined || b.hidden !== undefined)) return null
+  if (b.network !== "iot" && b.enable5g !== undefined) return null
+  if (b.enable5g !== undefined) {
+    if (typeof b.enable5g !== "boolean") return null
+    u.enable5g = b.enable5g
+  }
   if (b.bands !== undefined) {
     if (!Array.isArray(b.bands) || !b.bands.length || !b.bands.every((x) => BANDS.includes(x as BandKey))) return null
     u.bands = b.bands as BandKey[]
@@ -120,8 +126,13 @@ export function parseWifiUpdate(body: unknown): WifiUpdate | null {
     if (typeof b.password !== "string" || !WPA_PASSPHRASE.test(b.password)) return null
     u.password = b.password
   }
-  if (u.enable === undefined && u.hidden === undefined && u.ssid === undefined && u.password === undefined) return null
+  if (u.enable === undefined && u.hidden === undefined && u.ssid === undefined && u.password === undefined && u.enable5g === undefined) return null
   return u
+}
+
+/** "aa:bb:…" or "AA-BB-…" -> "AA-BB-…" (the form the dashboard uses everywhere), or null. */
+export function parseMac(v: unknown): string | null {
+  return typeof v === "string" && MAC.test(v) ? v.toUpperCase().replace(/:/g, "-") : null
 }
 
 export function parseMacs(v: unknown): string[] | undefined | null {
@@ -132,3 +143,19 @@ export function parseMacs(v: unknown): string[] | undefined | null {
 
 /** Raw console requests are limited to the router's own admin forms. */
 export const RAW_PATH = /^admin\/[a-z0-9_]{1,40}\?form=[a-z0-9_]{1,40}$/i
+
+/** A LAN IPv4 address for a DHCP reservation, or null. */
+export function parseLanIp(v: unknown): string | null {
+  if (typeof v !== "string") return null
+  const ip = v.trim()
+  if (isIP(ip) !== 4 || !isPrivateIp(ip)) return null
+  const last = Number(ip.split(".")[3])
+  return last === 0 || last === 255 ? null : ip
+}
+
+/** Name written to the router itself: the Deco app shows up to 32 characters. */
+export function parseRouterName(v: unknown): string | null {
+  if (typeof v !== "string") return null
+  const name = v.trim()
+  return name && [...name].length <= 32 && !CONTROL.test(name) ? name : null
+}

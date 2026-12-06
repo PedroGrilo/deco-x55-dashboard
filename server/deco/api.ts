@@ -1,5 +1,23 @@
-import type { BandKey, Client, DecoNode, LogsResponse, Overview, Performance, WanInfo, WifiBand, WifiNetwork, WifiUpdate } from "../../shared/types.ts"
-import { DecoTransport } from "./transport.ts"
+import type {
+  BandKey,
+  BlockedClient,
+  Client,
+  DecoNode,
+  FirmwareJob,
+  FirmwareNode,
+  IotNetwork,
+  LogsResponse,
+  Overview,
+  Performance,
+  Reservation,
+  TimeSettings,
+  WanInfo,
+  WifiBand,
+  WifiNetwork,
+  WifiUpdate,
+} from "../../shared/types.ts"
+import { timezoneOffset } from "../../shared/timezones.ts"
+import { DecoError, DecoTransport } from "./transport.ts"
 
 export interface DecoApi {
   readonly host: string
@@ -9,9 +27,28 @@ export interface DecoApi {
   updateWifi(update: WifiUpdate): Promise<void>
   reboot(macs?: string[]): Promise<void>
   logs(): Promise<LogsResponse>
+  time(): Promise<TimeSettings>
+  setTime(continent: string, region: string): Promise<void>
+  /** asks the router to look for new firmware for every Deco */
+  firmwareCheck(): Promise<FirmwareNode[]>
+  /** starts downloading and installing the available firmware; follow it with firmwareJob() */
+  firmwareStart(): Promise<void>
+  firmwareJob(): FirmwareJob
+  /** writes the name on the router itself (the Deco app shows it too); the client must be online */
+  renameClient(mac: string, name: string): Promise<void>
+  blocked(): Promise<BlockedClient[]>
+  block(client: BlockedClient): Promise<void>
+  unblock(mac: string): Promise<void>
+  reservations(): Promise<Reservation[]>
+  addReservation(r: Reservation): Promise<void>
+  /** gives an existing reservation a new IP */
+  modifyReservation(mac: string, ip: string): Promise<void>
+  removeReservation(mac: string): Promise<void>
   raw(path: string, payload: unknown): Promise<unknown>
   logout(): Promise<void>
 }
+
+export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 type Raw = Record<string, any>
 
@@ -28,6 +65,19 @@ const b64 = (s: unknown): string => {
 const toB64 = (s: string) => Buffer.from(s, "utf8").toString("base64")
 const num = (v: unknown) => (typeof v === "number" ? v : Number(v) || 0)
 const normMac = (m: unknown) => String(m ?? "").toUpperCase().replace(/:/g, "-")
+
+/** The reservation form names its conflicts (IP_CONFLICT, IP_CONFLICT_WITH_LAN_IP, IP_CONFLICT_WITH_RSVR_IP). */
+async function reservationErrors<T>(p: Promise<T>): Promise<T> {
+  try {
+    return await p
+  } catch (err) {
+    if (err instanceof DecoError && err.key === "router_error" && /IP_CONFLICT/.test(String(err.params.code))) {
+      const lan = /LAN_IP/.test(String(err.params.code))
+      throw new DecoError(lan ? "ip_is_router" : "ip_conflict", lan ? "That IP is the router's own address" : "That IP is already used or reserved", 409)
+    }
+    throw err
+  }
+}
 
 function mapNode(d: Raw): DecoNode {
   const name = b64(d.custom_nickname) || b64(d.nickname) || d.device_model || "Deco"
@@ -79,10 +129,22 @@ function mapWifiNet(n: Raw | undefined): WifiNetwork | undefined {
   }
 }
 
+function mapIot(n: Raw | undefined): IotNetwork | null {
+  if (!n) return null
+  return {
+    enable: Boolean(n.enable),
+    ssid: b64(n.ssid),
+    password: b64(n.password),
+    enable2g: n.enable_2g !== false,
+    enable5g: Boolean(n.enable_5g),
+  }
+}
+
 export class RealDecoApi implements DecoApi {
   readonly demo = false
   private t: DecoTransport
   private cache?: { at: number; data: Promise<Overview> }
+  private job: FirmwareJob = { phase: "idle", progress: 0 }
 
   constructor(host: string, password: string) {
     this.t = new DecoTransport(host, password)
@@ -166,11 +228,22 @@ export class RealDecoApi implements DecoApi {
       wifi.push({ band, host: mapWifiNet(b.host)!, guest: mapWifiNet(b.guest), backhaulChannel: b.backhaul?.channel })
     }
 
-    return { host: this.host, demo: false, fetchedAt: Date.now(), nodes, clients, wan, performance, wifi }
+    return { host: this.host, demo: false, fetchedAt: Date.now(), nodes, clients, wan, performance, wifi, iot: mapIot(wlanRaw?.iot?.host) }
   }
 
   async updateWifi(u: WifiUpdate) {
     const current = await this.read<Raw>("admin/wireless?form=wlan")
+    if (u.network === "iot") {
+      if (!current?.iot?.host) throw new DecoError("no_iot", "This Deco has no IoT network", 400)
+      const patch: Raw = {}
+      if (u.enable !== undefined) patch.enable = u.enable
+      if (u.ssid !== undefined) patch.ssid = toB64(u.ssid)
+      if (u.password !== undefined) patch.password = toB64(u.password)
+      if (u.enable5g !== undefined) patch.enable_5g = u.enable5g
+      await this.t.request("admin/wireless?form=wlan", { operation: "write", params: { iot: { host: patch } } })
+      this.cache = undefined
+      return
+    }
     const bands = (u.bands ?? (["band2_4", "band5_1", "band5_2", "band6"] as BandKey[])).filter((b) => current?.[b]?.[u.network])
     const patch: Raw = {}
     if (u.enable !== undefined) patch.enable = u.enable
@@ -209,6 +282,153 @@ export class RealDecoApi implements DecoApi {
         content: String(l.content ?? ""),
       })),
     }
+  }
+
+  async time(): Promise<TimeSettings> {
+    const r = await this.read<Raw>("admin/device?form=timesetting")
+    return {
+      continent: String(r?.continent ?? ""),
+      region: String(r?.tz_region ?? ""),
+      offset: num(r?.timezone),
+      time: String(r?.time ?? ""),
+      date: String(r?.date ?? ""),
+    }
+  }
+
+  /** Same fields the Deco's own "Time settings" page submits. */
+  async setTime(continent: string, region: string) {
+    const offset = timezoneOffset(continent, region)
+    if (offset === undefined) throw new DecoError("bad_request", "Unknown time zone", 400)
+    await this.t.request("admin/device?form=timesetting", { operation: "write", params: { timezone: String(offset), continent, tz_region: region } })
+  }
+
+  async firmwareCheck(): Promise<FirmwareNode[]> {
+    const res = await this.t.request<Raw>("admin/cloud?form=firmware_status", { operation: "check" }, { slow: true })
+    this.cache = undefined
+    const list: Raw[] = Array.isArray(res?.fw_list) ? res.fw_list : []
+    return list.map((d) => {
+      const node = mapNode(d)
+      const need = Boolean(d.need_to_upgrade) && d.group_status !== "disconnected" && d.groupStatus !== "disconnected"
+      return { mac: node.mac, name: node.name, current: node.firmwareVersion, newVersion: d.new_version ? String(d.new_version) : undefined, needUpgrade: need }
+    })
+  }
+
+  firmwareJob(): FirmwareJob {
+    return { ...this.job }
+  }
+
+  /**
+   * The online update as the Deco web UI runs it: "download" on admin/cloud?form=firmware,
+   * poll firmware_status until the download reaches 100 %, then send "upgrade". The Decos
+   * install the image and reboot on their own.
+   */
+  async firmwareStart() {
+    if (this.job.phase === "downloading" || this.job.phase === "upgrading") throw new DecoError("busy", "A firmware update is already running", 409)
+    await this.t.request("admin/cloud?form=firmware", { operation: "download" }, { slow: true })
+    this.job = { phase: "downloading", progress: 0, startedAt: Date.now() }
+    void this.followFirmware()
+  }
+
+  private async followFirmware() {
+    const fail = (error: string) => {
+      this.job = { ...this.job, phase: "error", error }
+    }
+    let misses = 0
+    const deadline = Date.now() + 20 * 60_000
+    for (;;) {
+      await sleep(3000)
+      if (Date.now() > deadline) return fail("firmware_timeout")
+      const st = await this.optional(this.read<Raw>("admin/cloud?form=firmware_status"))
+      const status = String(st?.status ?? "")
+      if (!st || status === "fail" || status === "preparing") {
+        // The web UI gives up after 5 such answers in a row; allow a little more room.
+        if (++misses >= 10) return fail("firmware_download_failed")
+        continue
+      }
+      misses = 0
+      this.job = { ...this.job, progress: Math.min(100, num(st.download_progress)) }
+      if (num(st.download_progress) >= 100) break
+    }
+    try {
+      const res = await this.t.request<Raw>("admin/cloud?form=firmware_status", { operation: "upgrade" }, { slow: true })
+      const ms = (num(res?.upgrade_time) + num(res?.reboot_time)) * 1000 || 5 * 60_000
+      this.cache = undefined
+      this.job = { ...this.job, phase: "upgrading", progress: 100, readyAt: Date.now() + ms }
+      setTimeout(() => {
+        if (this.job.phase === "upgrading") this.job = { ...this.job, phase: "done" }
+      }, ms).unref()
+    } catch (err) {
+      console.error("[deco] firmware upgrade:", (err as Error).message)
+      fail("firmware_upgrade_failed")
+    }
+  }
+
+  // ---- Edits on the router (forms used by the Deco web/app API; payloads as documented
+  // by github.com/roquerodrigo/tplink-deco-api and checked on an X55) ----
+
+  async renameClient(mac: string, name: string) {
+    const res = await this.read<Raw>("admin/client?form=client_list", { device_mac: "default" })
+    const c = (res?.client_list ?? []).find((x: Raw) => normMac(x.mac) === normMac(mac))
+    if (!c) throw new DecoError("client_not_online", "The client must be online to rename it on the router", 409)
+    // Without user_set_name_type the firmware acknowledges the write but keeps the old name.
+    await this.t.request("admin/client?form=client_list", {
+      operation: "write",
+      params: { client_list: [{ mac: c.mac, name: toB64(name), user_set_name_type: true, client_type: c.client_type ?? "other" }] },
+    })
+    this.cache = undefined
+  }
+
+  async blocked(): Promise<BlockedClient[]> {
+    const res = await this.t.request<Raw>("admin/client?form=black_list", { operation: "list" })
+    // An empty list comes back as {} rather than [].
+    const list: unknown[] = Array.isArray(res?.client_list) ? res.client_list : []
+    return list.map((x) => {
+      const o: Raw = typeof x === "string" ? { mac: x } : ((x ?? {}) as Raw)
+      return { mac: normMac(o.mac), name: b64(o.name) || normMac(o.mac), clientType: o.client_type ?? "other" }
+    })
+  }
+
+  async block(c: BlockedClient) {
+    await this.t.request("admin/client?form=black_list", {
+      operation: "block",
+      params: { client_list: [{ mac: normMac(c.mac), name: toB64(c.name || normMac(c.mac)), client_type: c.clientType || "other" }] },
+    })
+    this.cache = undefined
+  }
+
+  async unblock(mac: string) {
+    await this.t.request("admin/client?form=black_list", { operation: "unblock", params: { client_list: [normMac(mac)] } })
+    this.cache = undefined
+  }
+
+  private async rawReservations(): Promise<Raw[]> {
+    const res = await this.t.request<Raw>("admin/client?form=addr_reservation", { operation: "getlist" })
+    return Array.isArray(res?.reservation_list) ? res.reservation_list : []
+  }
+
+  async reservations(): Promise<Reservation[]> {
+    return (await this.rawReservations()).map((r) => ({ mac: normMac(r.mac), ip: String(r.ip ?? "") }))
+  }
+
+  async addReservation(r: Reservation) {
+    await reservationErrors(this.t.request("admin/client?form=addr_reservation", { operation: "add", params: { reservation_list: [{ mac: normMac(r.mac), ip: r.ip }] } }))
+  }
+
+  async modifyReservation(mac: string, ip: string) {
+    const cur = (await this.rawReservations()).find((r) => normMac(r.mac) === normMac(mac))
+    if (!cur) throw new DecoError("no_reservation", "This client has no reserved IP", 404)
+    await reservationErrors(
+      this.t.request("admin/client?form=addr_reservation", {
+        operation: "modify",
+        params: { mac: cur.mac, ip, original_mac: cur.mac, original_ip: cur.ip },
+      }),
+    )
+  }
+
+  async removeReservation(mac: string) {
+    const cur = (await this.rawReservations()).find((r) => normMac(r.mac) === normMac(mac))
+    if (!cur) throw new DecoError("no_reservation", "This client has no reserved IP", 404)
+    await this.t.request("admin/client?form=addr_reservation", { operation: "remove", params: { reservation_list: [cur.mac] } })
   }
 
   raw(path: string, payload: unknown) {

@@ -22,7 +22,12 @@ services:
       # Behind your own HTTPS reverse proxy: set both to "true"
       TRUST_PROXY: "false"
       COOKIE_SECURE: "false"
-    # The dashboard never writes to disk and needs no privileges
+      # Offline clients the dashboard remembers are dropped after this many days (0 = never)
+      FORGET_AFTER_DAYS: "30"
+    # Custom names, notes and remembered clients (one small JSON file)
+    volumes:
+      - deco-data:/data
+    # Everything else is read-only and the dashboard needs no privileges
     read_only: true
     tmpfs:
       - /tmp
@@ -30,3 +35,6 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+
+volumes:
+  deco-data:

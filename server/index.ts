@@ -12,7 +12,8 @@ import type { SessionInfo } from "../shared/types.ts"
 import { RealDecoApi, type DecoApi } from "./deco/api.ts"
 import { DemoDecoApi } from "./deco/demo.ts"
 import { DecoError } from "./deco/transport.ts"
-import { HostError, RateLimiter, RAW_PATH, assertRouterHost, parseMacs, parseWifiUpdate } from "./security.ts"
+import { HostError, RateLimiter, RAW_PATH, assertRouterHost, parseLanIp, parseMac, parseMacs, parseRouterName, parseWifiUpdate } from "./security.ts"
+import { DataFile, RouterMemory, parseLabel } from "./store.ts"
 import { Tracker } from "./tracker.ts"
 
 const PORT = Number(process.env.PORT ?? 8080)
@@ -30,6 +31,10 @@ const LOCK_HOST = process.env.LOCK_HOST === "true"
 const ALLOW_RAW = process.env.ALLOW_RAW !== "false"
 /** Optional Host header allow-list (comma separated), e.g. "deco.lan,192.168.1.10:8080". Blocks DNS-rebinding pages. */
 const ALLOWED_HOSTS = (process.env.ALLOWED_HOSTS ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean)
+/** Folder for custom names, notes and remembered clients; "" keeps them in memory only. */
+const DATA_DIR = process.env.DATA_DIR ?? "./data"
+/** Offline clients the dashboard remembers are dropped after this many days (0 = never). */
+const FORGET_AFTER_DAYS = Math.max(0, Number(process.env.FORGET_AFTER_DAYS ?? 30) || 0)
 const MAX_SESSIONS = 500
 /** Per-process key: router passwords are only ever kept as a keyed digest in the lookup table. */
 const PROCESS_KEY = randomBytes(32)
@@ -39,8 +44,18 @@ const PROCESS_KEY = randomBytes(32)
 interface Entry {
   api: DecoApi
   tracker: Tracker
+  memory: RouterMemory
 }
 const entries = new Map<string, Entry>()
+const dataFile = new DataFile(DATA_DIR ? resolve(DATA_DIR, "dashboard.json") : null)
+// Demo visitors share one fake router; never write what they type to disk.
+const demoFile = new DataFile(null)
+for (const sig of ["SIGINT", "SIGTERM"] as const) {
+  process.once(sig, () => {
+    dataFile.flushIfDirty()
+    process.exit(0)
+  })
+}
 const sessions = new Map<string, { key: string; lastSeen: number }>()
 const loginLimiter = new RateLimiter(8, 5 * 60_000)
 const apiLimiter = new RateLimiter(600, 60_000)
@@ -157,7 +172,16 @@ const jsonBody = async (c: Context): Promise<Record<string, unknown>> => {
 
 app.get("/api/session", (c) => {
   const e = current(c)
-  const info: SessionInfo = { authenticated: !!e, host: e?.api.host, demo: e?.api.demo, defaultHost: DEFAULT_HOST, allowDemo: ALLOW_DEMO, lockHost: LOCK_HOST, rawConsole: ALLOW_RAW }
+  const info: SessionInfo = {
+    authenticated: !!e,
+    host: e?.api.host,
+    demo: e?.api.demo,
+    defaultHost: DEFAULT_HOST,
+    allowDemo: ALLOW_DEMO,
+    lockHost: LOCK_HOST,
+    rawConsole: ALLOW_RAW,
+    storage: e?.api.demo || !dataFile.persistent ? "memory" : "file",
+  }
   return c.json(info)
 })
 
@@ -173,7 +197,7 @@ app.post("/api/login", async (c) => {
   if (host.trim().toLowerCase() === "demo") {
     if (!ALLOW_DEMO) return fail(c, 403, "demo_disabled", "Demo mode is disabled")
     key = "demo"
-    entry = entries.get(key) ?? { api: new DemoDecoApi(), tracker: new Tracker() }
+    entry = entries.get(key) ?? { api: new DemoDecoApi(), tracker: new Tracker(), memory: new RouterMemory(demoFile, "demo", FORGET_AFTER_DAYS) }
   } else {
     if (!password || password.length > 128) return fail(c, 400, "password_required", "Enter the Deco password")
     const target = await assertRouterHost(LOCK_HOST ? DEFAULT_HOST : host, ALLOW_PUBLIC_HOSTS)
@@ -182,7 +206,8 @@ app.post("/api/login", async (c) => {
     if (!entry) {
       const api = new RealDecoApi(target, password)
       await api.login()
-      entry = { api, tracker: new Tracker() }
+      // Labels belong to the router, not to the password: keep them when the password changes.
+      entry = { api, tracker: new Tracker(), memory: new RouterMemory(dataFile, target, FORGET_AFTER_DAYS) }
     }
   }
   entries.set(key, entry)
@@ -213,7 +238,7 @@ app.use("/api/*", async (c, next) => {
 
 app.get("/api/overview", async (c) => {
   const e = current(c)!
-  return c.json(e.tracker.apply(await e.api.overview()))
+  return c.json(e.memory.relabelEvents(e.tracker.apply(e.memory.apply(await e.api.overview()))))
 })
 
 const heavy = async (c: Context, next: () => Promise<void>) => {
@@ -221,7 +246,10 @@ const heavy = async (c: Context, next: () => Promise<void>) => {
   if (wait) return fail(c, 429, "rate_limited", "Too many requests", { seconds: wait })
   await next()
 }
-for (const path of ["/api/logs", "/api/wifi", "/api/reboot", "/api/raw"]) app.use(path, heavy)
+for (const path of [
+  "/api/logs", "/api/wifi", "/api/reboot", "/api/raw", "/api/time", "/api/firmware/check", "/api/firmware/upgrade",
+  "/api/clients/:mac/rename", "/api/clients/:mac/block", "/api/clients/:mac/unblock", "/api/blocked", "/api/reservations", "/api/reservations/:mac",
+]) app.use(path, heavy)
 
 app.get("/api/logs", async (c) => c.json(await current(c)!.api.logs()))
 
@@ -236,6 +264,122 @@ app.post("/api/reboot", async (c) => {
   const macs = parseMacs((await jsonBody(c)).macs)
   if (macs === null) return fail(c, 400, "bad_request", "Invalid device list")
   await current(c)!.api.reboot(macs)
+  return c.json({ ok: true })
+})
+
+// ---- Edits on the router itself ----------------------------------------------
+
+/** Renames the client on the Deco (the TP-Link app shows the new name too). */
+app.post("/api/clients/:mac/rename", async (c) => {
+  const mac = parseMac(c.req.param("mac"))
+  const name = parseRouterName((await jsonBody(c)).name)
+  if (!mac || !name) return fail(c, 400, "bad_request", "Invalid name")
+  const e = current(c)!
+  await e.api.renameClient(mac, name)
+  // The router now holds the name, so a dashboard-side one would only hide it.
+  e.memory.labelClient(mac, { name: null })
+  return c.json({ ok: true })
+})
+
+app.get("/api/blocked", async (c) => c.json(await current(c)!.api.blocked()))
+
+const bare = (ip: string) => ip.replace(/^::ffff:/i, "")
+
+app.post("/api/clients/:mac/block", async (c) => {
+  const mac = parseMac(c.req.param("mac"))
+  if (!mac) return fail(c, 400, "bad_request", "Invalid MAC address")
+  const e = current(c)!
+  // The overview includes the offline clients the dashboard remembers, with the names shown in the UI.
+  const known = e.memory.apply(await e.api.overview()).clients.find((x) => x.mac === mac)
+  // Blocking the device this page is open on would cut the user off from the dashboard.
+  if (known?.online && known.ip && bare(known.ip) === bare(clientIp(c))) return fail(c, 409, "block_self", "You cannot block the device you are using")
+  await e.api.block({ mac, name: known?.routerName ?? known?.name ?? mac, clientType: known?.clientType ?? "other" })
+  return c.json({ ok: true })
+})
+
+app.post("/api/clients/:mac/unblock", async (c) => {
+  const mac = parseMac(c.req.param("mac"))
+  if (!mac) return fail(c, 400, "bad_request", "Invalid MAC address")
+  await current(c)!.api.unblock(mac)
+  return c.json({ ok: true })
+})
+
+app.get("/api/reservations", async (c) => c.json(await current(c)!.api.reservations()))
+
+app.post("/api/reservations", async (c) => {
+  const body = await jsonBody(c)
+  const mac = parseMac(body.mac)
+  const ip = parseLanIp(body.ip)
+  if (!mac || !ip) return fail(c, 400, "bad_request", "Invalid MAC or IP address")
+  await current(c)!.api.addReservation({ mac, ip })
+  return c.json({ ok: true })
+})
+
+app.put("/api/reservations/:mac", async (c) => {
+  const mac = parseMac(c.req.param("mac"))
+  const ip = parseLanIp((await jsonBody(c)).ip)
+  if (!mac || !ip) return fail(c, 400, "bad_request", "Invalid MAC or IP address")
+  await current(c)!.api.modifyReservation(mac, ip)
+  return c.json({ ok: true })
+})
+
+app.delete("/api/reservations/:mac", async (c) => {
+  const mac = parseMac(c.req.param("mac"))
+  if (!mac) return fail(c, 400, "bad_request", "Invalid MAC address")
+  await current(c)!.api.removeReservation(mac)
+  return c.json({ ok: true })
+})
+
+// ---- Dashboard-side labels (names and notes the router does not keep) ----
+
+app.patch("/api/clients/:mac", async (c) => {
+  const mac = parseMac(c.req.param("mac"))
+  const label = parseLabel(await jsonBody(c))
+  if (!mac || !label) return fail(c, 400, "bad_request", "Invalid name or note")
+  current(c)!.memory.labelClient(mac, label)
+  return c.json({ ok: true })
+})
+
+app.patch("/api/nodes/:mac", async (c) => {
+  const mac = parseMac(c.req.param("mac"))
+  const label = parseLabel(await jsonBody(c))
+  if (!mac || !label) return fail(c, 400, "bad_request", "Invalid name or note")
+  current(c)!.memory.labelNode(mac, label)
+  return c.json({ ok: true })
+})
+
+/** Forgets the given offline clients, or every offline client when "macs" is omitted. */
+app.post("/api/clients/forget", async (c) => {
+  const macs = parseMacs((await jsonBody(c)).macs)
+  if (macs === null) return fail(c, 400, "bad_request", "Invalid device list")
+  const e = current(c)!
+  const online = new Set((await e.api.overview()).clients.filter((x) => x.online).map((x) => x.mac))
+  const forgotten = e.memory.forget(macs?.map((m) => parseMac(m)!), online)
+  return c.json({ ok: true, forgotten })
+})
+
+app.delete("/api/events", (c) => {
+  current(c)!.tracker.clearEvents()
+  return c.json({ ok: true })
+})
+
+// ---- Router settings -------------------------------------------------------
+
+app.get("/api/time", async (c) => c.json(await current(c)!.api.time()))
+
+app.post("/api/time", async (c) => {
+  const { continent, region } = await jsonBody(c)
+  if (typeof continent !== "string" || typeof region !== "string") return fail(c, 400, "bad_request", "Invalid time zone")
+  await current(c)!.api.setTime(continent, region)
+  return c.json({ ok: true })
+})
+
+app.get("/api/firmware", (c) => c.json(current(c)!.api.firmwareJob()))
+
+app.post("/api/firmware/check", async (c) => c.json({ nodes: await current(c)!.api.firmwareCheck() }))
+
+app.post("/api/firmware/upgrade", async (c) => {
+  await current(c)!.api.firmwareStart()
   return c.json({ ok: true })
 })
 

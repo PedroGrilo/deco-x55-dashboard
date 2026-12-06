@@ -13,12 +13,12 @@ A self-hosted web dashboard for TP-Link Deco mesh Wi‑Fi systems — a UniFi-st
 ## Features
 
 - **Dashboard** — Internet status and latency, online clients, Deco nodes (with a firmware-update notice), live throughput, mesh topology, busiest Decos and clients, CPU/memory, clients per band and recent events.
-- **Clients** — searchable, sortable table with filters (Wi‑Fi / wired / guest / offline), estimated traffic per client and a detail panel (IP, MAC, band, which Deco it is connected to).
-- **Devices** — every Deco with model, firmware, IP, backhaul, signal, throughput and a per-node reboot.
-- **Wi‑Fi** — turn the 2.4 / 5 GHz bands on and off, enable the guest network, change SSID and password.
+- **Clients** — searchable, sortable table with filters (Wi‑Fi / wired / guest / offline), estimated traffic per client and a detail panel (IP, MAC, band, which Deco it is connected to). Give clients your own names and notes (or rename them on the Deco itself, so the Deco app shows the new name too), block and unblock clients, give them a fixed IP (DHCP address reservation), see when an offline client was last online, and forget old offline clients one by one or all at once.
+- **Devices** — every Deco with model, firmware, IP, backhaul, signal, throughput and a per-node reboot. Rename Decos, add notes, check for firmware updates and install them.
+- **Wi‑Fi** — turn the 2.4 / 5 GHz bands on and off, enable the guest network, change SSID and password. Turn the IoT network on and off, put it on 5 GHz too, and change its SSID and password.
 - **Internet** — connection quality over time (latency and failed probes), WAN details (connection type, IP, gateway, DNS) and LAN.
-- **Activity** — network events (clients joining/leaving, Decos or the Internet going down and coming back) and the router's own system log.
-- **System** — language, theme, refresh interval, reboot the whole network, and a raw **API console** for sending encrypted requests to the Deco.
+- **Activity** — network events (clients joining/leaving, Decos or the Internet going down and coming back), which you can clear, and the router's own system log.
+- **System** — language, theme, refresh interval, the router's time zone, reboot the whole network, and a raw **API console** for sending encrypted requests to the Deco.
 - **Command palette** (`⌘K` / `Ctrl+K`) to jump to pages, clients and actions.
 - Light and dark themes, **English and Portuguese (PT)**, responsive layout.
 - **Demo mode** — type `demo` as the router address to explore the UI with fake data, no router needed.
@@ -27,11 +27,13 @@ A self-hosted web dashboard for TP-Link Deco mesh Wi‑Fi systems — a UniFi-st
 
 Latency, events and per-client traffic are computed by the dashboard server from consecutive readings, because the Deco has no API for them. They live in memory and start over when the container restarts.
 
+Custom names, notes and the list of clients seen before are kept by the dashboard, not by the router (renaming a client *on the Deco* is a separate option in the same dialog). They are saved in one small JSON file in the `deco-data` Docker volume (`DATA_DIR`), so they survive restarts and are the same in every browser. The Deco app keeps showing its own names unless you choose to rename on the Deco.
+
 ## Compatibility and status
 
 - Developed against a **TP-Link Deco X55**. Other Deco models that expose the same local web interface (`https://<router>/webpages/`) may work, but none have been tested.
-- **Verified on real hardware:** sign-in and the read-only views (nodes, clients, WAN, Wi‑Fi settings, CPU/memory).
-- **Not yet verified on real hardware:** Wi‑Fi changes, reboot, the router log view and the firmware-update notice. They follow the protocol used by the Deco's own web UI, but treat them as experimental.
+- **Verified on real hardware:** sign-in and the read-only views (nodes, clients, WAN, Wi‑Fi settings, CPU/memory), plus the requests behind renaming a client on the Deco, blocking/unblocking and changing an address reservation (tested with scripts, not yet through the dashboard UI).
+- **Not yet verified on real hardware:** adding and removing address reservations, Wi‑Fi and IoT network changes, reboot, firmware updates, the router log view and the firmware-update notice. They follow the protocol used by the Deco's own web UI (the IoT network write follows the same format as the main network), but treat them as experimental.
 - The Deco's local API is undocumented and can change with any firmware update.
 
 ## Requirements
@@ -77,7 +79,11 @@ docker compose up -d --build
 docker compose down --rmi all
 ```
 
-Nothing is stored outside the container, so there is no data to clean up.
+That keeps your custom names and notes in the `deco-data` volume. To delete them too:
+
+```bash
+docker compose down --rmi all --volumes
+```
 
 ## Install without Docker
 
@@ -122,6 +128,8 @@ All options are environment variables.
 | `ALLOW_PUBLIC_HOSTS` | `false` | Accept router addresses outside private network ranges. |
 | `TRUST_PROXY` | `false` | Set to `true` behind your own reverse proxy (uses `X-Forwarded-*` headers). |
 | `COOKIE_SECURE` | `false` | Mark the session cookie as `Secure`. Use it when serving over HTTPS. |
+| `DATA_DIR` | `./data` (`/data` in Docker) | Folder for `dashboard.json` (custom names, notes, remembered clients). Empty keeps them in memory only. |
+| `FORGET_AFTER_DAYS` | `30` | Offline clients the dashboard remembers are dropped after this many days. `0` keeps them until you forget them. |
 
 ## Security
 
@@ -178,9 +186,14 @@ Every browser connected to the same router shares one server-side session, becau
 
 ## Limitations
 
-- Parental controls, QoS, client blocking and firmware updates are not available through the local API and still require the Deco app. The API console on the System page helps you explore what your firmware supports.
+- Parental controls, QoS, port forwarding and renaming the Decos themselves are not available through the local API (on the X55 those modules answer 404) and still require the Deco app. The API console on the System page helps you explore what your firmware supports.
+- Wi‑Fi transmit power is not exposed by the X55's local API.
 - After several failed sign-ins the Deco locks the local login for a while.
 - History (traffic chart, latency, events, per-client traffic) is not persisted.
+
+## Acknowledgements
+
+The request formats for renaming, blocking and address reservations follow the documentation of [tplink-deco-api](https://github.com/roquerodrigo/tplink-deco-api) (MIT).
 
 ## Disclaimer
 

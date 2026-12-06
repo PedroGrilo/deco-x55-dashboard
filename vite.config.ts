@@ -3,7 +3,8 @@ import { defineConfig } from "vite"
 import react from "@vitejs/plugin-react"
 import tailwindcss from "@tailwindcss/vite"
 
-const API = "http://localhost:8080"
+// Override to run a second dev server next to the default one (see .claude/launch.json).
+const API = process.env.API_URL ?? "http://localhost:8080"
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
@@ -12,7 +13,7 @@ export default defineConfig({
   },
   build: { chunkSizeWarningLimit: 1500 },
   server: {
-    port: 5173,
+    port: Number(process.env.WEB_PORT ?? 5173),
     proxy: {
       "/api": {
         target: API,

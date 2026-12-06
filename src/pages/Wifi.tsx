@@ -1,7 +1,7 @@
 import { useState } from "react"
-import { Eye, EyeOff, Pencil, Users, Wifi } from "lucide-react"
+import { Eye, EyeOff, Lightbulb, Pencil, Users, Wifi } from "lucide-react"
 import { toast } from "sonner"
-import type { BandKey, WifiBand, WifiUpdate } from "../../shared/types"
+import type { BandKey, IotNetwork, WifiBand, WifiUpdate } from "../../shared/types"
 import { useOverview, useWifiMutation } from "@/lib/api"
 import { bandLabel } from "@/lib/format"
 import { errorText, useI18n } from "@/lib/i18n"
@@ -18,7 +18,7 @@ import { CopyButton } from "@/components/copy-button"
 import { PageHeader } from "@/components/PageHeader"
 import { Spinner } from "@/components/spinner"
 
-type Net = "host" | "guest"
+type Net = "host" | "guest" | "iot"
 const utf8Length = (s: string) => new TextEncoder().encode(s).length
 
 function useApply() {
@@ -57,9 +57,8 @@ function Secret({ value }: { value: string }) {
   )
 }
 
-function EditDialog({ net, bands, open, onOpenChange }: { net: Net; bands: WifiBand[]; open: boolean; onOpenChange: (o: boolean) => void }) {
+function EditDialog({ net, current, open, onOpenChange }: { net: Net; current?: { ssid: string; password: string }; open: boolean; onOpenChange: (o: boolean) => void }) {
   const { t } = useI18n()
-  const current = net === "host" ? bands[0]?.host : bands[0]?.guest
   const [ssid, setSsid] = useState(current?.ssid ?? "")
   const [password, setPassword] = useState(current?.password ?? "")
   const { apply, pending } = useApply()
@@ -82,7 +81,7 @@ function EditDialog({ net, bands, open, onOpenChange }: { net: Net; bands: WifiB
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{net === "host" ? t("wifi.edit_main") : t("wifi.edit_guest")}</DialogTitle>
+          <DialogTitle>{net === "host" ? t("wifi.edit_main") : net === "iot" ? t("wifi.edit_iot") : t("wifi.edit_guest")}</DialogTitle>
           <DialogDescription>{t("wifi.edit_hint")}</DialogDescription>
         </DialogHeader>
         <form
@@ -115,7 +114,7 @@ function EditDialog({ net, bands, open, onOpenChange }: { net: Net; bands: WifiB
   )
 }
 
-function NetworkCard({ net, bands }: { net: Net; bands: WifiBand[] }) {
+function NetworkCard({ net, bands }: { net: Exclude<Net, "iot">; bands: WifiBand[] }) {
   const { t } = useI18n()
   const [editing, setEditing] = useState(false)
   const { apply, pending } = useApply()
@@ -187,7 +186,68 @@ function NetworkCard({ net, bands }: { net: Net; bands: WifiBand[] }) {
           </div>
         )}
       </CardContent>
-      {editing && <EditDialog net={net} bands={withNet} open={editing} onOpenChange={setEditing} />}
+      {editing && <EditDialog net={net} current={first} open={editing} onOpenChange={setEditing} />}
+    </Card>
+  )
+}
+
+/** The Deco's smart-home network: 2.4 GHz by default, optionally also on 5 GHz. */
+function IotCard({ iot }: { iot: IotNetwork }) {
+  const { t } = useI18n()
+  const [editing, setEditing] = useState(false)
+  const { apply, pending } = useApply()
+  return (
+    <Card className="gap-4">
+      <CardHeader className="flex flex-row items-start gap-3">
+        <div className={cn("grid size-10 shrink-0 place-items-center rounded-xl", iot.enable ? "bg-brand/14 text-brand" : "bg-muted text-muted-foreground")}>
+          <Lightbulb className="size-5" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <CardTitle className="flex min-w-0 items-center gap-2 text-base">
+            <span className="truncate">{iot.ssid || "—"}</span>
+            <Badge variant={iot.enable ? "success" : "secondary"} className="h-5">
+              {iot.enable ? t("wifi.active") : t("wifi.inactive")}
+            </Badge>
+          </CardTitle>
+          <CardDescription>{t("wifi.iot")}</CardDescription>
+        </div>
+        <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
+          <Pencil className="size-3.5" /> {t("action.edit")}
+        </Button>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <div className="flex min-h-10 items-center justify-between rounded-lg bg-muted/70 px-3 text-sm">
+          <span className="text-muted-foreground">{t("common.password")}</span>
+          <Secret value={iot.password} />
+        </div>
+        <div className="divide-y rounded-lg border">
+          <div className="flex items-center gap-3 px-3 py-2.5">
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-medium">{t("wifi.iot_enable")}</div>
+              <div className="text-xs text-muted-foreground">{t("wifi.iot_hint")}</div>
+            </div>
+            <Switch
+              checked={iot.enable}
+              disabled={pending}
+              aria-label={t("wifi.iot_enable")}
+              onCheckedChange={(v) => apply({ network: "iot", enable: v }, t(v ? "wifi.iot_on" : "wifi.iot_off")).catch(() => {})}
+            />
+          </div>
+          <div className="flex items-center gap-3 px-3 py-2.5">
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-medium">{t("wifi.iot_5g")}</div>
+              <div className="text-xs text-muted-foreground">{t("wifi.iot_5g_hint")}</div>
+            </div>
+            <Switch
+              checked={iot.enable5g}
+              disabled={pending || !iot.enable}
+              aria-label={t("wifi.iot_5g")}
+              onCheckedChange={(v) => apply({ network: "iot", enable5g: v }, t(v ? "wifi.iot_5g_on" : "wifi.iot_5g_off")).catch(() => {})}
+            />
+          </div>
+        </div>
+      </CardContent>
+      {editing && <EditDialog net="iot" current={iot} open={editing} onOpenChange={setEditing} />}
     </Card>
   )
 }
@@ -211,6 +271,7 @@ export default function WifiPage() {
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
           <NetworkCard net="host" bands={data.wifi} />
           <NetworkCard net="guest" bands={data.wifi} />
+          {data.iot && <IotCard iot={data.iot} />}
         </div>
       )}
     </div>

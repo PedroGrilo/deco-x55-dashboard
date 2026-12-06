@@ -71,6 +71,10 @@ export class Tracker {
     if (this.events.length > MAX_EVENTS) this.events.splice(0, this.events.length - MAX_EVENTS)
   }
 
+  clearEvents() {
+    this.events = []
+  }
+
   /** Enriches a fresh overview in place. Safe to call once per fetched snapshot. */
   apply(o: Overview): Overview {
     if (o.fetchedAt !== this.lastAt) {

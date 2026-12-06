@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react"
-import { RefreshCw, Search } from "lucide-react"
+import { RefreshCw, Search, Trash2 } from "lucide-react"
+import { toast } from "sonner"
 import type { NetEventType } from "../../shared/types"
-import { useLogs, useOverview } from "@/lib/api"
+import { api, useLogs, useOverview, useOverviewMutation } from "@/lib/api"
 import { formatDuration } from "@/lib/format"
 import { errorText, useI18n } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
@@ -12,6 +13,7 @@ import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { ConfirmAction } from "@/components/ConfirmAction"
 import { EventList } from "@/components/EventList"
 import { PageHeader } from "@/components/PageHeader"
 
@@ -46,6 +48,8 @@ function Events() {
   const { data, isPending } = useOverview()
   const { t } = useI18n()
   const [filter, setFilter] = useState<EventFilter>("all")
+  const [confirm, setConfirm] = useState(false)
+  const clear = useOverviewMutation(() => api.clearEvents())
   const events = (data?.events ?? []).filter((e) => filter === "all" || groups[filter].includes(e.type))
   return (
     <div className="space-y-3">
@@ -60,8 +64,29 @@ function Events() {
             ["wan", "Internet"],
           ]}
         />
-        {data?.trackingSince && <span className="text-xs text-muted-foreground">{t("events.since", { time: formatDuration(Date.now() - data.trackingSince) })}</span>}
+        <div className="flex items-center gap-3">
+          {data?.trackingSince && <span className="text-xs text-muted-foreground">{t("events.since", { time: formatDuration(Date.now() - data.trackingSince) })}</span>}
+          {!!data?.events?.length && (
+            <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => setConfirm(true)} disabled={clear.isPending}>
+              <Trash2 className="size-3.5" /> {t("events.clear")}
+            </Button>
+          )}
+        </div>
       </div>
+      <ConfirmAction
+        open={confirm}
+        onOpenChange={setConfirm}
+        destructive
+        title={t("events.clear_confirm")}
+        description={<p>{t("events.clear_warn")}</p>}
+        confirm={t("events.clear")}
+        onConfirm={() =>
+          clear.mutateAsync(undefined).then(
+            () => toast.success(t("events.cleared")),
+            (err) => toast.error(t("events.clear_failed"), { description: errorText(t, err) }),
+          )
+        }
+      />
       <Card className="overflow-hidden py-0">
         {isPending ? (
           <div className="space-y-2 p-4">

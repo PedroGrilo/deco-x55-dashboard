@@ -2,6 +2,9 @@ node_modules
 dist
 dist-server
 *.log
+# custom names/notes written by the dev server
+data/
+.data-alt/
 .DS_Store
 .env
 

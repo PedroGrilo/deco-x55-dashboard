@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from "react"
-import { ArrowDown, ArrowUp, ArrowUpCircle, Power, Router } from "lucide-react"
+import { ArrowDown, ArrowUp, ArrowUpCircle, Pencil, Power, Router, StickyNote } from "lucide-react"
 import { toast } from "sonner"
-import type { DecoNode } from "../../shared/types"
-import { api, useOverview } from "@/lib/api"
+import type { DecoNode, LabelUpdate } from "../../shared/types"
+import { api, useOverview, useOverviewMutation } from "@/lib/api"
 import { bandLabel, formatRate, signalLabel } from "@/lib/format"
 import { errorText, useI18n } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
@@ -21,6 +21,8 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
+import { FirmwareCheckButton, FirmwarePanel } from "@/components/Firmware"
+import { LabelDialog } from "@/components/LabelDialog"
 import { PageHeader } from "@/components/PageHeader"
 import { Spinner } from "@/components/spinner"
 import { StatusDot } from "@/components/StatusDot"
@@ -76,14 +78,24 @@ export default function DevicesPage() {
   const { t } = useI18n()
   const name = (mac?: string) => data?.nodes.find((n) => n.mac === mac)?.name
   const master = data?.nodes.find((n) => n.role === "master")
+  const [editing, setEditing] = useState<DecoNode | null>(null)
+  const label = useOverviewMutation(({ mac, u }: { mac: string; u: LabelUpdate }) => api.labelNode(mac, u))
 
   return (
     <div>
       <PageHeader
         title={t("nav.devices")}
         description={t("devices.description")}
-        actions={data && data.nodes.length > 1 && <RebootButton all label={t("reboot.all")} />}
+        actions={
+          data && (
+            <>
+              <FirmwareCheckButton />
+              {data.nodes.length > 1 && <RebootButton all label={t("reboot.all")} />}
+            </>
+          )
+        }
       />
+      {data && <FirmwarePanel nodes={data.nodes} />}
       {isPending ? (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {Array.from({ length: 2 }).map((_, i) => (
@@ -110,10 +122,21 @@ export default function DevicesPage() {
                     {n.online ? t("common.connected") : t("common.disconnected")} · {n.model}
                   </div>
                 </div>
-                <RebootButton node={n} />
+                <div className="flex shrink-0 gap-1.5">
+                  <Button variant="outline" size="icon" className="size-8" aria-label={t("label.edit")} title={t("label.edit")} onClick={() => setEditing(n)}>
+                    <Pencil className="size-3.5" />
+                  </Button>
+                  <RebootButton node={n} />
+                </div>
               </CardHeader>
               <CardContent className="divide-y">
-                <div className="grid grid-cols-3 gap-2 pb-3 text-center">
+                {n.note && (
+                  <div className="flex gap-2 pb-3 text-sm whitespace-pre-wrap">
+                    <StickyNote className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0">{n.note}</span>
+                  </div>
+                )}
+                <div className="grid grid-cols-3 gap-2 py-3 text-center first:pt-0">
                   <div>
                     <div className="text-lg font-semibold tracking-tight">{n.clientCount}</div>
                     <div className="text-[11px] text-muted-foreground">{t("nav.clients")}</div>
@@ -136,6 +159,7 @@ export default function DevicesPage() {
                 <div className="py-2">
                   <Row label={t("common.ip_address")} value={n.ip} mono />
                   <Row label="MAC" value={n.mac} mono />
+                  {n.routerName && <Row label={t("label.router_name_field")} value={n.routerName} />}
                 </div>
                 <div className="py-2">
                   <Row label={t("devices.backhaul")} value={n.role === "master" ? t("devices.gateway_wan") : n.backhaul.map((b) => bandLabel(t, b)).join(" + ") || "—"} />
@@ -163,6 +187,16 @@ export default function DevicesPage() {
             </Card>
           ))}
         </div>
+      )}
+      {editing && (
+        <LabelDialog
+          open
+          onOpenChange={(o) => !o && setEditing(null)}
+          name={editing.name}
+          routerName={editing.routerName}
+          note={editing.note}
+          save={(u) => label.mutateAsync({ mac: editing.mac, u })}
+        />
       )}
     </div>
   )
