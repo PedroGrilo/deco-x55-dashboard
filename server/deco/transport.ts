@@ -3,6 +3,13 @@ import { aesDecrypt, aesEncrypt, md5Hex, parseRsaKey, randomDigits, rsaEncrypt, 
 
 // Deco routers serve the local API over HTTPS with a self-signed certificate.
 const insecureAgent = new Agent({ connect: { rejectUnauthorized: false }, headersTimeout: 15_000, bodyTimeout: 15_000 })
+/** For requests the router answers only after talking to TP-Link's servers (firmware checks). */
+const slowAgent = new Agent({ connect: { rejectUnauthorized: false }, headersTimeout: 60_000, bodyTimeout: 60_000 })
+
+export interface RequestOptions {
+  /** allow up to 60 s for the answer instead of 15 s */
+  slow?: boolean
+}
 
 /** `key` is a stable id the dashboard translates; `message` is the English fallback. */
 export class DecoError extends Error {
@@ -24,6 +31,9 @@ export function normaliseHost(input: string): string {
   return h
 }
 
+/** Requests in flight at once; the Deco answers each one slowly, so a few in parallel cut the wait. */
+const MAX_PARALLEL = Math.min(8, Math.max(1, Number(process.env.DECO_PARALLEL ?? 4) || 1))
+
 const FORM = "application/x-www-form-urlencoded; charset=UTF-8"
 
 interface LoginState {
@@ -43,7 +53,9 @@ export class DecoTransport {
   private signKey?: RsaKey
   private seq = 0
   private session?: LoginState
-  private queue: Promise<unknown> = Promise.resolve()
+  private loggingIn?: Promise<void>
+  private active = 0
+  private waiting: (() => void)[] = []
 
   constructor(
     host: string,
@@ -60,12 +72,12 @@ export class DecoTransport {
    * The Deco web UI (jQuery) sends encrypted bodies form-encoded but labelled
    * application/json, while the unauthenticated key endpoints get a real form.
    */
-  private async postForm(url: string, body: string, cookie?: string, contentType = "application/json") {
+  private async postForm(url: string, body: string, cookie?: string, contentType = "application/json", slow = false) {
     let res
     try {
       res = await fetch(url, {
         method: "POST",
-        dispatcher: insecureAgent,
+        dispatcher: slow ? slowAgent : insecureAgent,
         redirect: "manual",
         headers: {
           "Content-Type": contentType,
@@ -191,33 +203,62 @@ export class DecoTransport {
     console.log(`[deco] login OK em ${this.base}; cookies: ${pairs.map((p) => p.split("=")[0]).join(", ") || "(nenhum)"}`)
   }
 
-  /** Sends an encrypted request. Serialised, with one automatic re-login on expiry. */
-  request<T = unknown>(path: string, payload: unknown): Promise<T> {
-    const run = async () => {
-      if (!this.session) await this.login()
+  /** Shared by every request that finds no session, so a burst of them logs in once. */
+  private relogin(stale?: LoginState): Promise<void> {
+    // Someone else already replaced the session we failed with: just use theirs.
+    if (stale && this.session && this.session !== stale) return Promise.resolve()
+    this.loggingIn ??= this.login().finally(() => (this.loggingIn = undefined))
+    return this.loggingIn
+  }
+
+  private async acquire() {
+    if (this.active < MAX_PARALLEL) {
+      this.active++
+      return
+    }
+    await new Promise<void>((r) => this.waiting.push(r))
+  }
+
+  private release() {
+    const next = this.waiting.shift()
+    if (next) next()
+    else this.active--
+  }
+
+  /**
+   * Sends an encrypted request, with one automatic re-login on expiry. Up to
+   * MAX_PARALLEL run at once (DECO_PARALLEL=1 sends them one by one).
+   */
+  async request<T = unknown>(path: string, payload: unknown, opts: RequestOptions = {}): Promise<T> {
+    await this.acquire()
+    try {
+      if (this.loggingIn) await this.loggingIn
+      if (!this.session) await this.relogin()
+      const used = this.session
       try {
-        return await this.send<T>(path, payload)
+        return await this.send<T>(path, payload, opts)
       } catch (err) {
         if (err instanceof DecoError && (err.status === 401 || err.code === -40401)) {
-          await this.login()
-          return await this.send<T>(path, payload)
+          await this.relogin(used)
+          return await this.send<T>(path, payload, opts)
         }
         throw err
       }
+    } finally {
+      this.release()
     }
-    const p = this.queue.then(run, run)
-    this.queue = p.catch(() => undefined)
-    return p
   }
 
-  private async send<T>(path: string, payload: unknown): Promise<T> {
-    const { json } = await this.postForm(this.url(path, this.session!.stok), this.encode(payload), this.session!.cookie)
+  private async send<T>(path: string, payload: unknown, opts: RequestOptions = {}): Promise<T> {
+    const { json } = await this.postForm(this.url(path, this.session!.stok), this.encode(payload), this.session!.cookie, undefined, opts.slow)
     const data = this.decode(json)
     if (data.error_code === -40401 || data.error_code === -40402) {
       throw new DecoError("session_expired", "Session expired", 401, data.error_code)
     }
     if (data.error_code !== 0 && data.error_code !== undefined) {
-      throw new DecoError("router_error", `The router returned error ${data.error_code} at ${path}`, 502, data.error_code, { code: Number(data.error_code), path })
+      // Most codes are numbers; some forms answer with names such as "IP_CONFLICT".
+      const code = typeof data.error_code === "number" ? data.error_code : String(data.error_code)
+      throw new DecoError("router_error", `The router returned error ${code} at ${path}`, 502, typeof code === "number" ? code : undefined, { code, path })
     }
     return data.result as T
   }

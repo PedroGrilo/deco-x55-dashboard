@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react"
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import type { LogsResponse, Overview, SessionInfo, WifiUpdate } from "../../shared/types"
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import type { BlockedClient, FirmwareJob, FirmwareNode, LabelUpdate, LogsResponse, Overview, Reservation, SessionInfo, TimeSettings, WifiUpdate } from "../../shared/types"
 
 export class ApiError extends Error {
   constructor(
@@ -16,13 +16,15 @@ export class ApiError extends Error {
 
 async function http<T>(path: string, init?: { method?: string; json?: unknown }): Promise<T> {
   const hasBody = init?.json !== undefined
+  const method = init?.method ?? (hasBody ? "POST" : "GET")
+  const mutation = method !== "GET" && method !== "HEAD"
   let res: Response
   try {
     res = await fetch(path, {
-      method: init?.method ?? (hasBody ? "POST" : "GET"),
+      method,
       // Mutations always go out as JSON: the server rejects anything else (CSRF guard).
-      headers: hasBody || init?.method === "POST" ? { "Content-Type": "application/json" } : undefined,
-      body: hasBody ? JSON.stringify(init.json) : init?.method === "POST" ? "{}" : undefined,
+      headers: mutation ? { "Content-Type": "application/json" } : undefined,
+      body: hasBody ? JSON.stringify(init.json) : mutation ? "{}" : undefined,
       credentials: "same-origin",
     })
   } catch {
@@ -42,6 +44,25 @@ export const api = {
   wifi: (u: WifiUpdate) => http("/api/wifi", { json: u }),
   reboot: (macs?: string[]) => http("/api/reboot", { json: { macs } }),
   raw: (path: string, payload: unknown) => http<{ result: unknown }>("/api/raw", { json: { path, payload } }),
+  labelClient: (mac: string, u: LabelUpdate) => http(`/api/clients/${encodeURIComponent(mac)}`, { method: "PATCH", json: u }),
+  labelNode: (mac: string, u: LabelUpdate) => http(`/api/nodes/${encodeURIComponent(mac)}`, { method: "PATCH", json: u }),
+  /** omit macs to forget every offline client */
+  forgetClients: (macs?: string[]) => http<{ forgotten: number }>("/api/clients/forget", { json: { macs } }),
+  clearEvents: () => http("/api/events", { method: "DELETE" }),
+  time: () => http<TimeSettings>("/api/time"),
+  setTime: (continent: string, region: string) => http("/api/time", { json: { continent, region } }),
+  firmwareJob: () => http<FirmwareJob>("/api/firmware"),
+  firmwareCheck: () => http<{ nodes: FirmwareNode[] }>("/api/firmware/check", { method: "POST" }),
+  firmwareUpgrade: () => http("/api/firmware/upgrade", { method: "POST" }),
+  /** writes the name on the Deco itself */
+  renameClient: (mac: string, name: string) => http(`/api/clients/${encodeURIComponent(mac)}/rename`, { json: { name } }),
+  blocked: () => http<BlockedClient[]>("/api/blocked"),
+  block: (mac: string) => http(`/api/clients/${encodeURIComponent(mac)}/block`, { method: "POST" }),
+  unblock: (mac: string) => http(`/api/clients/${encodeURIComponent(mac)}/unblock`, { method: "POST" }),
+  reservations: () => http<Reservation[]>("/api/reservations"),
+  addReservation: (r: Reservation) => http("/api/reservations", { json: r }),
+  modifyReservation: (mac: string, ip: string) => http(`/api/reservations/${encodeURIComponent(mac)}`, { method: "PUT", json: { ip } }),
+  removeReservation: (mac: string) => http(`/api/reservations/${encodeURIComponent(mac)}`, { method: "DELETE" }),
 }
 
 // ---- Rolling history of totals, kept for the whole browser session --------
@@ -112,14 +133,21 @@ export function useSession() {
   return useQuery({ queryKey: ["session"], queryFn: api.session, staleTime: 30_000 })
 }
 
+const fetchOverview = async () => {
+  const o = await api.overview()
+  pushSample(o)
+  return o
+}
+
+/** Asks for the overview alongside the session check instead of after it (a 401 here is simply ignored). */
+export function prefetchOverview(qc: QueryClient) {
+  void qc.prefetchQuery({ queryKey: ["overview"], queryFn: fetchOverview, retry: false })
+}
+
 export function useOverview() {
   return useQuery({
     queryKey: ["overview"],
-    queryFn: async () => {
-      const o = await api.overview()
-      pushSample(o)
-      return o
-    },
+    queryFn: fetchOverview,
     refetchInterval: getRefreshMs(),
     refetchIntervalInBackground: false,
     retry: noRetryOnAuth,
@@ -131,10 +159,51 @@ export function useLogs(enabled: boolean) {
   return useQuery({ queryKey: ["logs"], queryFn: api.logs, enabled, staleTime: 60_000, retry: noRetryOnAuth })
 }
 
+/** Runs a mutation and refreshes the overview afterwards. */
+export function useOverviewMutation<A, R>(fn: (a: A) => Promise<R>) {
+  const qc = useQueryClient()
+  return useMutation({ mutationFn: fn, onSuccess: () => qc.invalidateQueries({ queryKey: ["overview"] }) })
+}
+
+export function useTime(enabled = true) {
+  return useQuery({ queryKey: ["time"], queryFn: api.time, enabled, refetchInterval: 30_000, retry: noRetryOnAuth })
+}
+
+/** Polls quickly while an update is running, slowly otherwise. */
+export function useFirmwareJob() {
+  return useQuery({
+    queryKey: ["firmware"],
+    queryFn: api.firmwareJob,
+    refetchInterval: (q) => (q.state.data?.phase === "downloading" || q.state.data?.phase === "upgrading" ? 2000 : 30_000),
+    retry: noRetryOnAuth,
+  })
+}
+
 export function useWifiMutation() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: api.wifi,
     onSuccess: () => qc.invalidateQueries({ queryKey: ["overview"] }),
+  })
+}
+
+/** Clients on the router's block list. */
+export function useBlocked() {
+  return useQuery({ queryKey: ["blocked"], queryFn: api.blocked, staleTime: 30_000, retry: noRetryOnAuth })
+}
+
+/** DHCP address reservations. */
+export function useReservations() {
+  return useQuery({ queryKey: ["reservations"], queryFn: api.reservations, staleTime: 30_000, retry: noRetryOnAuth })
+}
+
+/** Runs a mutation that changes the router, then refreshes the given lists and the overview. */
+export function useRouterMutation<A, R>(fn: (a: A) => Promise<R>, keys: string[]) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: fn,
+    onSettled: () => {
+      for (const k of [...keys, "overview"]) qc.invalidateQueries({ queryKey: [k] })
+    },
   })
 }

@@ -4,8 +4,20 @@
     {
       "name": "deco-dev",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev"],
+      "runtimeArgs": [
+        "run",
+        "dev"
+      ],
       "port": 5173
+    },
+    {
+      "name": "deco-dev-alt",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "PORT=8081 API_URL=http://localhost:8081 WEB_PORT=5174 DATA_DIR=./.data-alt npx concurrently -k -n server,web \"npm:dev:server\" \"vite --bypass-lock\""
+      ],
+      "port": 5174
     }
   ]
 }

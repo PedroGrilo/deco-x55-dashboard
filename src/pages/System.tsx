@@ -1,8 +1,11 @@
 import { useState } from "react"
-import { Play, TerminalSquare } from "lucide-react"
-import { api, getRefreshMs, useOverview, useSession } from "@/lib/api"
+import { useQueryClient } from "@tanstack/react-query"
+import { Clock, Play, TerminalSquare } from "lucide-react"
+import { toast } from "sonner"
+import { TIMEZONES } from "../../shared/timezones"
+import { api, getRefreshMs, useOverview, useSession, useTime } from "@/lib/api"
 import { formatDuration } from "@/lib/format"
-import { errorText, useI18n, type Lang } from "@/lib/i18n"
+import { errorText, isKey, useI18n, type Lang } from "@/lib/i18n"
 import type { TKey } from "@/lib/locales"
 import { useTheme } from "@/components/theme"
 import { Button } from "@/components/ui/button"
@@ -126,6 +129,109 @@ function Pref({ title, hint, children }: { title: string; hint?: string; childre
   )
 }
 
+const utcOffset = (m: number) => {
+  const sign = m < 0 ? "−" : "+"
+  const a = Math.abs(m)
+  return `UTC${sign}${Math.floor(a / 60)}${a % 60 ? `:${String(a % 60).padStart(2, "0")}` : ""}`
+}
+
+/** The router's time zone (used for its log, schedules and the clock it reports). */
+function TimeZoneCard() {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const { data, isPending, error } = useTime()
+  const [continent, setContinent] = useState<string>()
+  const [region, setRegion] = useState<string>()
+  const [busy, setBusy] = useState(false)
+  const cont = continent ?? data?.continent ?? ""
+  const reg = region ?? data?.region ?? ""
+  const regions = TIMEZONES[cont] ?? []
+  const valid = regions.some((z) => z[0] === reg)
+  const changed = !!data && valid && (cont !== data.continent || reg !== data.region)
+  const continentLabel = (c: string) => {
+    const k = `tz.${c}`
+    return isKey(k) ? t(k) : c
+  }
+
+  async function save() {
+    setBusy(true)
+    try {
+      await api.setTime(cont, reg)
+      await qc.invalidateQueries({ queryKey: ["time"] })
+      setContinent(undefined)
+      setRegion(undefined)
+      toast.success(t("time.saved"))
+    } catch (err) {
+      toast.error(t("time.failed"), { description: errorText(t, err) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Card className="gap-2">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-sm font-medium">
+          <Clock className="size-4 text-muted-foreground" /> {t("time.title")}
+        </CardTitle>
+        <CardDescription>{t("time.hint")}</CardDescription>
+      </CardHeader>
+      <CardContent>
+        {isPending ? (
+          <div className="py-4 text-sm text-muted-foreground">{t("common.loading")}</div>
+        ) : error ? (
+          <div className="py-4 text-sm text-critical-ink">{errorText(t, error)}</div>
+        ) : (
+          <>
+            <Pref title={t("time.continent")}>
+              <Select
+                value={cont}
+                onValueChange={(v) => {
+                  setContinent(v)
+                  setRegion("")
+                }}
+              >
+                <SelectTrigger className="w-48" aria-label={t("time.continent")}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.keys(TIMEZONES).map((c) => (
+                    <SelectItem key={c} value={c}>
+                      {continentLabel(c)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Pref>
+            <Pref title={t("time.region")}>
+              <Select value={reg} onValueChange={setRegion}>
+                <SelectTrigger className="w-48" aria-label={t("time.region")}>
+                  <SelectValue placeholder={t("time.pick_region")} />
+                </SelectTrigger>
+                <SelectContent>
+                  {regions.map(([value, offset, label]) => (
+                    <SelectItem key={value} value={value}>
+                      {(label ?? value).replace(/_/g, " ")} <span className="text-muted-foreground">· {utcOffset(offset)}</span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Pref>
+            <Pref title={t("time.router_clock")}>
+              <span className="font-mono text-xs">{[data?.date, data?.time].filter(Boolean).join(" ") || "—"}</span>
+            </Pref>
+            <div className="flex justify-end pt-3">
+              <Button size="sm" onClick={save} disabled={!changed || busy}>
+                {busy && <Spinner size="sm" />} {t("action.save")}
+              </Button>
+            </div>
+          </>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
 export default function SystemPage() {
   const { t, lang, setLang } = useI18n()
   const { theme, setTheme } = useTheme()
@@ -138,6 +244,7 @@ export default function SystemPage() {
     <div className="space-y-4">
       <PageHeader title={t("nav.system")} description={t("system.description")} />
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+        <div className="space-y-4">
         <Card className="gap-2">
           <CardHeader>
             <CardTitle className="text-sm font-medium">{t("system.preferences")}</CardTitle>
@@ -193,6 +300,8 @@ export default function SystemPage() {
             </Pref>
           </CardContent>
         </Card>
+        <TimeZoneCard />
+        </div>
 
         <div className="space-y-4">
           <Card className="gap-2">
@@ -206,6 +315,7 @@ export default function SystemPage() {
                   [t("system.model"), master?.model],
                   ["Firmware", master?.firmwareVersion],
                   [t("system.monitoring"), overview.data?.trackingSince ? formatDuration(Date.now() - overview.data.trackingSince) : undefined],
+                  [t("system.storage"), session.data?.storage === "file" ? t("system.storage_file") : session.data?.storage ? t("system.storage_memory") : undefined],
                 ] as [string, string | undefined][]
               ).map(([k, v]) => (
                 <div key={k} className="flex min-h-9 items-center justify-between gap-4 border-b last:border-0">

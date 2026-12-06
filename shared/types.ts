@@ -23,6 +23,10 @@ export interface DecoNode {
   /** bytes per second, summed over the clients attached to this node */
   downSpeed?: number
   upSpeed?: number
+  /** the router's own name, set only when the dashboard shows a custom one */
+  routerName?: string
+  /** free-text note kept by the dashboard */
+  note?: string
 }
 
 export interface Client {
@@ -43,6 +47,12 @@ export interface Client {
   /** estimated bytes transferred since the dashboard server started watching */
   usageDown?: number
   usageUp?: number
+  /** the router's own name, set only when the dashboard shows a custom one */
+  routerName?: string
+  /** free-text note kept by the dashboard */
+  note?: string
+  /** when an offline client the dashboard remembers was last online (ms since epoch) */
+  lastSeen?: number
 }
 
 export interface WanInfo {
@@ -74,6 +84,15 @@ export interface WifiNetwork {
   channel?: number
   channelWidth?: string
   mode?: string
+}
+
+/** The Deco's separate network for smart-home devices (2.4 GHz, optionally 5 GHz). */
+export interface IotNetwork {
+  enable: boolean
+  ssid: string
+  password: string
+  enable2g: boolean
+  enable5g: boolean
 }
 
 export interface WifiBand {
@@ -126,16 +145,72 @@ export interface Overview {
   wan: WanInfo | null
   performance: Performance | null
   wifi: WifiBand[]
+  /** null when the router has no IoT network */
+  iot?: IotNetwork | null
 }
 
 export interface WifiUpdate {
-  network: "host" | "guest"
-  /** omit to apply to every band (SSID/password are shared across bands on Deco) */
+  network: "host" | "guest" | "iot"
+  /** omit to apply to every band (SSID/password are shared across bands on Deco); not used for "iot" */
   bands?: BandKey[]
   enable?: boolean
   ssid?: string
   password?: string
   hidden?: boolean
+  /** IoT network only: also broadcast on 5 GHz */
+  enable5g?: boolean
+}
+
+/** A client on the router's block list (it cannot join the network). */
+export interface BlockedClient {
+  mac: string
+  name: string
+  clientType: string
+}
+
+/** DHCP address reservation: the router always gives this MAC the same IP. */
+export interface Reservation {
+  mac: string
+  ip: string
+}
+
+/** Dashboard-side edits to a client or Deco; null clears the value. */
+export interface LabelUpdate {
+  name?: string | null
+  note?: string | null
+}
+
+export interface TimeSettings {
+  /** e.g. "Europe" */
+  continent: string
+  /** e.g. "Lisbon" */
+  region: string
+  /** standard UTC offset in minutes */
+  offset: number
+  /** router clock, as the router formats it */
+  time: string
+  date: string
+}
+
+export interface FirmwareNode {
+  mac: string
+  name: string
+  current: string
+  newVersion?: string
+  needUpgrade: boolean
+}
+
+export type FirmwarePhase = "idle" | "downloading" | "upgrading" | "done" | "error"
+
+/** Online firmware update, driven by the dashboard server so it survives closing the tab. */
+export interface FirmwareJob {
+  phase: FirmwarePhase
+  /** download progress, 0–100 */
+  progress: number
+  startedAt?: number
+  /** when the Decos should be back after installing and rebooting (ms since epoch) */
+  readyAt?: number
+  error?: string
 }
 
 export interface SessionInfo {
@@ -148,4 +223,6 @@ export interface SessionInfo {
   lockHost: boolean
   /** the raw API console is enabled (ALLOW_RAW) */
   rawConsole: boolean
+  /** where custom names, notes and remembered clients are kept */
+  storage?: "file" | "memory"
 }

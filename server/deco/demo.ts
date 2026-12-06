@@ -1,5 +1,7 @@
-import type { Client, DecoNode, LogsResponse, Overview, WifiBand, WifiUpdate } from "../../shared/types.ts"
-import type { DecoApi } from "./api.ts"
+import type { BlockedClient, Client, DecoNode, FirmwareJob, FirmwareNode, IotNetwork, LogsResponse, Overview, Reservation, TimeSettings, WifiBand, WifiUpdate } from "../../shared/types.ts"
+import { timezoneOffset } from "../../shared/timezones.ts"
+import { sleep, type DecoApi } from "./api.ts"
+import { DecoError } from "./transport.ts"
 
 /** Fake router used when logging in with host "demo" — handy to try the UI. */
 export class DemoDecoApi implements DecoApi {
@@ -18,6 +20,9 @@ export class DemoDecoApi implements DecoApi {
       backhaulChannel: 44,
     },
   ]
+  private iot: IotNetwork = { enable: true, ssid: "Casa-IoT", password: "casainteligente", enable2g: true, enable5g: false }
+  private tz = { continent: "Europe", region: "Lisbon" }
+  private job: FirmwareJob = { phase: "idle", progress: 0 }
   private nodes: DecoNode[] = [
     {
       mac: "50-91-E3-AA-10-01", ip: "192.168.1.254", model: "X55 3.0", name: "Sala", role: "master", online: true,
@@ -50,7 +55,19 @@ export class DemoDecoApi implements DecoApi {
     nodeMac: this.nodes[node as number].mac,
   }))
 
-  async login() {}
+  private blockList: BlockedClient[] = [{ mac: "3C-22-FB-0A-77-19", name: "Telemóvel desconhecido", clientType: "phone" }]
+  private reserved: Reservation[] = []
+  private seeded = false
+
+  async login() {
+    if (!this.seeded) {
+      this.seeded = true
+      this.reserved = [
+        { mac: this.clients[4].mac, ip: this.clients[4].ip },
+        { mac: this.clients[8].mac, ip: this.clients[8].ip },
+      ]
+    }
+  }
 
   async overview(): Promise<Overview> {
     const t = Date.now() / 1000
@@ -71,7 +88,8 @@ export class DemoDecoApi implements DecoApi {
       demo: true,
       fetchedAt: Date.now(),
       nodes: structuredClone(this.nodes),
-      clients: structuredClone(this.clients),
+      // Like the real router: only clients that are online right now (the dashboard remembers the rest).
+      clients: structuredClone(this.clients.filter((c) => c.online && !this.blockList.some((b) => b.mac === c.mac))),
       wan: {
         connected: true, dialType: "dynamic_ip", ip: "85.244.31.118", mask: "255.255.255.0", gateway: "85.244.31.1",
         dns1: "1.1.1.1", dns2: "8.8.8.8", mac: "50-91-E3-AA-10-00", lanIp: "192.168.1.254", lanMask: "255.255.255.0",
@@ -79,10 +97,18 @@ export class DemoDecoApi implements DecoApi {
       },
       performance: { cpu: 0.12 + Math.random() * 0.15, mem: 0.48 + Math.random() * 0.04 },
       wifi: structuredClone(this.wifi),
+      iot: { ...this.iot },
     }
   }
 
   async updateWifi(u: WifiUpdate) {
+    if (u.network === "iot") {
+      if (u.enable !== undefined) this.iot.enable = u.enable
+      if (u.ssid !== undefined) this.iot.ssid = u.ssid
+      if (u.password !== undefined) this.iot.password = u.password
+      if (u.enable5g !== undefined) this.iot.enable5g = u.enable5g
+      return
+    }
     for (const b of this.wifi) {
       if (u.bands && !u.bands.includes(b.band)) continue
       const net = u.network === "host" ? b.host : b.guest
@@ -95,6 +121,51 @@ export class DemoDecoApi implements DecoApi {
   }
 
   async reboot() {}
+
+  async time(): Promise<TimeSettings> {
+    const offset = timezoneOffset(this.tz.continent, this.tz.region) ?? 0
+    const d = new Date(Date.now() + offset * 60_000)
+    const pad = (n: number) => String(n).padStart(2, "0")
+    return {
+      ...this.tz,
+      offset,
+      time: `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`,
+      date: `${pad(d.getUTCMonth() + 1)}/${pad(d.getUTCDate())}/${d.getUTCFullYear()}`,
+    }
+  }
+
+  async setTime(continent: string, region: string) {
+    if (timezoneOffset(continent, region) === undefined) throw new DecoError("bad_request", "Unknown time zone", 400)
+    this.tz = { continent, region }
+  }
+
+  async firmwareCheck(): Promise<FirmwareNode[]> {
+    await sleep(1200)
+    return this.nodes.map((n) => ({ mac: n.mac, name: n.name, current: n.firmwareVersion, newVersion: n.newVersion, needUpgrade: Boolean(n.newVersion) }))
+  }
+
+  firmwareJob(): FirmwareJob {
+    return { ...this.job }
+  }
+
+  async firmwareStart() {
+    if (this.job.phase === "downloading" || this.job.phase === "upgrading") throw new DecoError("busy", "A firmware update is already running", 409)
+    if (!this.nodes.some((n) => n.newVersion)) throw new DecoError("no_update", "No firmware update is available", 409)
+    this.job = { phase: "downloading", progress: 0, startedAt: Date.now() }
+    void (async () => {
+      while (this.job.progress < 100) {
+        await sleep(700)
+        this.job = { ...this.job, progress: Math.min(100, this.job.progress + 9) }
+      }
+      this.job = { ...this.job, phase: "upgrading", readyAt: Date.now() + 20_000 }
+      await sleep(20_000)
+      for (const n of this.nodes) {
+        if (n.newVersion) n.firmwareVersion = n.newVersion
+        n.newVersion = undefined
+      }
+      this.job = { ...this.job, phase: "done" }
+    })()
+  }
 
   async logs(): Promise<LogsResponse> {
     const samples: [string, string, string][] = [
@@ -112,6 +183,54 @@ export class DemoDecoApi implements DecoApi {
       return { time: new Date(now - i * 137_000).toISOString().replace("T", " ").slice(0, 19), level, type, content }
     })
     return { entries, total: entries.length }
+  }
+
+  async renameClient(mac: string, name: string) {
+    const c = this.clients.find((x) => x.mac === mac && x.online)
+    if (!c) throw new DecoError("client_not_online", "The client must be online to rename it on the router", 409)
+    c.name = name
+  }
+
+  async blocked() {
+    return structuredClone(this.blockList)
+  }
+
+  async block(c: BlockedClient) {
+    if (!this.blockList.some((b) => b.mac === c.mac)) this.blockList.push({ ...c })
+  }
+
+  async unblock(mac: string) {
+    this.blockList = this.blockList.filter((b) => b.mac !== mac)
+  }
+
+  async reservations() {
+    await this.login()
+    return structuredClone(this.reserved)
+  }
+
+  private assertFreeIp(ip: string, mac: string) {
+    if (this.reserved.some((r) => r.ip === ip && r.mac !== mac)) throw new DecoError("ip_conflict", "That IP is already used or reserved", 409)
+  }
+
+  async addReservation(r: Reservation) {
+    await this.login()
+    if (this.reserved.some((x) => x.mac === r.mac)) throw new DecoError("router_error", "The router returned error -1", 502, -1, { code: -1 })
+    this.assertFreeIp(r.ip, r.mac)
+    this.reserved.push({ ...r })
+  }
+
+  async modifyReservation(mac: string, ip: string) {
+    await this.login()
+    const cur = this.reserved.find((x) => x.mac === mac)
+    if (!cur) throw new DecoError("no_reservation", "This client has no reserved IP", 404)
+    this.assertFreeIp(ip, mac)
+    cur.ip = ip
+  }
+
+  async removeReservation(mac: string) {
+    await this.login()
+    if (!this.reserved.some((x) => x.mac === mac)) throw new DecoError("no_reservation", "This client has no reserved IP", 404)
+    this.reserved = this.reserved.filter((x) => x.mac !== mac)
   }
 
   async raw(path: string, payload: unknown) {
