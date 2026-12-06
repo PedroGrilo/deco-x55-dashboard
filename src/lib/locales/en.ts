@@ -598,6 +598,7 @@ export const en: Record<TKey, string> = {
   "err.lan_dns_conflict": "This network includes one of the router's DNS servers: pick another.",
   "err.lan_reserved_conflict": "Some reserved IPs would fall outside the new network. Remove or change them first.",
   "err.lan_vpn_conflict": "The new network overlaps the VPN subnet.",
+  "err.ddns_domain_taken": "That DDNS name is already taken. Pick another one.",
   "err.dhcp_bad_ip": "Enter valid IPv4 addresses.",
   "err.dhcp_out_of_subnet": "The addresses must be inside the local network.",
   "err.dhcp_range": "The first address must come before the last.",

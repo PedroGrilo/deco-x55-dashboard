@@ -57,6 +57,11 @@ const STALE_MS = 30_000
 const SLOW_MS = 30_000
 /** Network settings change rarely and each read opens the local app channel: keep them this long. */
 const NET_MS = 30_000
+/**
+ * The Deco can take a few seconds to apply a change, so the first read after it may still show the
+ * old value. For this long after a change, reads are kept only as long as FRESH_MS.
+ */
+const SETTLE_MS = 15_000
 
 type Raw = Record<string, any>
 
@@ -161,6 +166,8 @@ export class RealDecoApi implements DecoApi {
   /** bumped by every change, so a fetch that started before it is not cached */
   private gen = 0
   private slow?: { at: number; wan: Raw | null; wlan: Raw | null }
+  /** Until then a change may still be settling on the router: see SETTLE_MS. */
+  private settleUntil = 0
   private perf?: { at: number; value: Raw }
   private perfInflight?: Promise<void>
   /** Deco MACs as the router spells them, from the last device list */
@@ -232,12 +239,19 @@ export class RealDecoApi implements DecoApi {
     this.gen++
     this.cache = undefined
     this.inflight = undefined
-    if (slowToo) this.slow = undefined
+    if (slowToo) {
+      this.slow = undefined
+      this.settleUntil = Date.now() + SETTLE_MS
+    }
+  }
+
+  private settling() {
+    return Date.now() < this.settleUntil
   }
 
   /** WAN and Wi-Fi settings rarely change: read them every SLOW_MS instead of on every poll. */
   private async slowReads(): Promise<{ wan: Raw | null; wlan: Raw | null }> {
-    if (this.slow && Date.now() - this.slow.at < SLOW_MS) return this.slow
+    if (this.slow && Date.now() - this.slow.at < (this.settling() ? FRESH_MS : SLOW_MS)) return this.slow
     const [wan, wlan] = await Promise.all([
       this.optional(this.read<Raw>("admin/network?form=wan_ipv4")),
       this.optional(this.read<Raw>("admin/wireless?form=wlan")),
@@ -639,8 +653,8 @@ export class RealDecoApi implements DecoApi {
   async network(): Promise<NetworkSettings> {
     const account = this.tmp.account
     if (!account) return { status: "needs_account", ...EMPTY_NETWORK }
-    // While a DDNS name is being registered the dashboard polls for the outcome: don't hold it back.
-    const ttl = this.net?.raw.ddns?.ddns_info?.connection_status === "connecting" ? FRESH_MS : NET_MS
+    // While a DDNS name is being registered, or a change is settling, the dashboard polls: don't hold it back.
+    const ttl = this.net?.raw.ddns?.ddns_info?.connection_status === "connecting" || this.settling() ? FRESH_MS : NET_MS
     let raw = this.net && Date.now() - this.net.at <= ttl ? this.net.raw : undefined
     if (!raw) {
       if (!this.netInflight) {
@@ -752,7 +766,14 @@ export class RealDecoApi implements DecoApi {
   async setDdns(u: DdnsUpdate) {
     await this.netChange(async (c) => {
       const cur = (await this.get(c, Op.DDNS_GET))?.ddns_info ?? null
-      await c.call(Op.DDNS_SET, ddnsParams(cur, u))
+      try {
+        await c.call(Op.DDNS_SET, ddnsParams(cur, u))
+      } catch (err) {
+        // Seen on an X55: {"error_code":-2202,"msg":"domain name has been occupied"}.
+        if (err instanceof DecoError && err.key === "router_error" && Number(err.params.code) === -2202)
+          throw new DecoError("ddns_domain_taken", "That DDNS name is already taken", 409)
+        throw err
+      }
     })
   }
 

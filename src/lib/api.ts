@@ -258,17 +258,31 @@ export function useNetwork() {
     staleTime: 60_000,
     retry: false,
     refetchOnWindowFocus: false,
-    refetchInterval: (q) => (q.state.data?.ddns?.enable && q.state.data.ddns.status === "connecting" ? 3000 : false),
+    refetchInterval: (q) => ((q.state.data?.ddns?.enable && q.state.data.ddns.status === "connecting") || Date.now() < settleUntil ? 3000 : false),
   })
 }
 
-/** Runs a mutation that changes the router, then refreshes the given lists and the overview. */
-export function useRouterMutation<A, R>(fn: (a: A) => Promise<R>, keys: string[]) {
+/**
+ * The Deco can take a few seconds to apply a change, so the read right after it may still show the
+ * old value. Until this time the network settings are read again every few seconds.
+ */
+let settleUntil = 0
+const SETTLE_MS = 15_000
+
+/**
+ * Runs a mutation that changes the router, then refreshes the given lists and the overview. By
+ * default the mutation only counts as done once they have been read again, so a dialog that closes
+ * on success shows the new values straight away. Pass wait: false when the router is about to
+ * restart (nothing to read for a while).
+ */
+export function useRouterMutation<A, R>(fn: (a: A) => Promise<R>, keys: string[], { wait = true }: { wait?: boolean } = {}) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: fn,
     onSettled: () => {
-      for (const k of [...keys, "overview"]) qc.invalidateQueries({ queryKey: [k] })
+      settleUntil = Date.now() + SETTLE_MS
+      const refetch = Promise.all([...keys, "overview"].map((k) => qc.invalidateQueries({ queryKey: [k] })))
+      return wait ? refetch : undefined
     },
   })
 }

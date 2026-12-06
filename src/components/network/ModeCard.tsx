@@ -20,7 +20,8 @@ export function ModeCard() {
   const { data, error, isPending, needsAccount, accountError } = useNetworkSettings()
   const [target, setTarget] = useState<string | null>(null)
   const [restarting, setRestarting] = useState<{ mode: string; seconds: number } | null>(null)
-  const save = useRouterMutation(api.setMode, ["network"])
+  // The Deco restarts after this: don't hold the result back waiting for a read that can't answer.
+  const save = useRouterMutation(api.setMode, ["network"], { wait: false })
   const mode = data?.mode
   const modes = mode ? (mode.available.length ? mode.available : fallback(mode.mode)) : []
   const name = (m: string) => (isKey(`mode.${m}`) ? t(`mode.${m}` as never) : m)

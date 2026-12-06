@@ -597,6 +597,7 @@ export const pt = {
   "err.lan_dns_conflict": "Esta rede inclui um dos servidores DNS do router: escolhe outra.",
   "err.lan_reserved_conflict": "Há IPs fixos que ficariam fora da nova rede. Remove-os ou muda-os primeiro.",
   "err.lan_vpn_conflict": "A nova rede sobrepõe-se à sub-rede da VPN.",
+  "err.ddns_domain_taken": "Esse nome DDNS já está a ser usado por outra pessoa. Escolhe outro.",
   "err.dhcp_bad_ip": "Escreve endereços IPv4 válidos.",
   "err.dhcp_out_of_subnet": "Os endereços têm de estar dentro da rede local.",
   "err.dhcp_range": "O primeiro endereço tem de vir antes do último.",
