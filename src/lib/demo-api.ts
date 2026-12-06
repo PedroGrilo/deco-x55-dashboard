@@ -6,6 +6,7 @@
 import type { LatencyInfo, SessionInfo } from "../../shared/types"
 import { DemoDecoApi } from "../../server/deco/demo.ts"
 import { DecoError } from "../../server/deco/common.ts"
+import { parseAccountEmail, parsePortForward } from "../../shared/portforward.ts"
 import { RouterMemory, emptyRouter, parseLabel, type MemoryFile, type RouterData } from "../../server/memory.ts"
 import { Tracker } from "../../server/events.ts"
 import { ApiError } from "./api"
@@ -53,6 +54,8 @@ function mac(v: unknown): string {
 }
 
 const lanIp = (v: unknown): string => (typeof v === "string" && IPV4.test(v) ? v : fail(400, "bad_request", "Invalid MAC or IP address"))
+
+const lanIpOrNull = (v: unknown) => (typeof v === "string" && IPV4.test(v.trim()) ? v.trim() : null)
 
 const overview = async () => memory.relabelEvents(tracker.apply(memory.apply(await router.overview())))
 
@@ -130,6 +133,24 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
   }],
   ["DELETE", /^reservations\/([^/]+)$/, async ([m]) => {
     await router.removeReservation(mac(m))
+    return { ok: true }
+  }],
+  ["GET", /^port-forwarding$/, () => router.portForwards()],
+  ["PUT", /^port-forwarding\/account$/, async (_, b) => {
+    const email = b.email === null ? undefined : (parseAccountEmail(b.email) ?? fail(400, "bad_request", "Invalid e-mail address"))
+    router.setAccount(email)
+    return router.portForwards()
+  }],
+  ["POST", /^port-forwarding$/, async (_, b) => {
+    await router.addPortForward(parsePortForward(b, lanIpOrNull) ?? fail(400, "bad_request", "Invalid port forwarding rule"))
+    return { ok: true }
+  }],
+  ["PUT", /^port-forwarding\/([^/]+)$/, async ([id], b) => {
+    await router.modifyPortForward(decodeURIComponent(id), parsePortForward(b, lanIpOrNull) ?? fail(400, "bad_request", "Invalid port forwarding rule"))
+    return { ok: true }
+  }],
+  ["DELETE", /^port-forwarding\/([^/]+)$/, async ([id]) => {
+    await router.removePortForward(decodeURIComponent(id))
     return { ok: true }
   }],
   ["DELETE", /^events$/, () => {

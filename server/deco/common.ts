@@ -1,4 +1,4 @@
-import type { BlockedClient, FirmwareJob, FirmwareNode, LogsResponse, Overview, Reservation, TimeSettings, WifiUpdate } from "../../shared/types.ts"
+import type { BlockedClient, FirmwareJob, FirmwareNode, LogsResponse, Overview, PortForwardInput, PortForwardState, Reservation, TimeSettings, WifiUpdate } from "../../shared/types.ts"
 
 // Shared by the real router, the demo router and the static (browser-only) demo build: no Node imports here.
 
@@ -40,6 +40,12 @@ export interface DecoApi {
   /** gives an existing reservation a new IP */
   modifyReservation(mac: string, ip: string): Promise<void>
   removeReservation(mac: string): Promise<void>
+  /** the TP-Link account e-mail the router's local app channel logs in with (needed for port forwarding) */
+  setAccount(email: string | undefined): void
+  portForwards(): Promise<PortForwardState>
+  addPortForward(rule: PortForwardInput): Promise<void>
+  modifyPortForward(id: string, rule: PortForwardInput): Promise<void>
+  removePortForward(id: string): Promise<void>
   raw(path: string, payload: unknown): Promise<unknown>
   logout(): Promise<void>
 }

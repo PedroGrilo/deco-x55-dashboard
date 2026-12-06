@@ -9,6 +9,10 @@ import type {
   LogsResponse,
   Overview,
   Performance,
+  PortForward,
+  PortForwardInput,
+  PortForwardState,
+  PortProtocol,
   Reservation,
   TimeSettings,
   WanInfo,
@@ -19,6 +23,7 @@ import type {
 import { timezoneOffset } from "../../shared/timezones.ts"
 import { DecoError, sleep, type DecoApi } from "./common.ts"
 import { DecoTransport } from "./transport.ts"
+import { Op, TmpChannel } from "./tmp.ts"
 
 export { sleep, type DecoApi }
 
@@ -58,6 +63,18 @@ async function reservationErrors<T>(p: Promise<T>): Promise<T> {
       throw new DecoError(lan ? "ip_is_router" : "ip_conflict", lan ? "That IP is the router's own address" : "That IP is already used or reserved", 409)
     }
     throw err
+  }
+}
+
+function mapPortForward(r: Raw): PortForward {
+  const protocol = String(r.protocol ?? "ALL").toUpperCase() as PortProtocol
+  return {
+    id: String(r.port_forwarding_id ?? ""),
+    name: b64(r.service_name) || String(r.service_type ?? ""),
+    protocol: ["ALL", "TCP", "UDP"].includes(protocol) ? protocol : "ALL",
+    externalPort: String(r.external_port ?? ""),
+    internalIp: String(r.internal_ip ?? ""),
+    internalPort: String(r.internal_port ?? ""),
   }
 }
 
@@ -136,8 +153,12 @@ export class RealDecoApi implements DecoApi {
   private nodeMacs: string[] = []
   private job: FirmwareJob = { phase: "idle", progress: 0 }
 
+  /** the Deco app's local channel (SSH + TMP): the only way this router manages port forwarding */
+  private tmp: TmpChannel
+
   constructor(host: string, password: string) {
     this.t = new DecoTransport(host, password)
+    this.tmp = new TmpChannel(host, password)
   }
 
   get host() {
@@ -488,6 +509,84 @@ export class RealDecoApi implements DecoApi {
     const cur = (await this.rawReservations()).find((r) => normMac(r.mac) === normMac(mac))
     if (!cur) throw new DecoError("no_reservation", "This client has no reserved IP", 404)
     await this.t.request("admin/client?form=addr_reservation", { operation: "remove", params: { reservation_list: [cur.mac] } })
+  }
+
+  // ---- Port forwarding (TMP opcodes 16560–16563; bodies as the Deco app's PortForwardingBean) ----
+
+  setAccount(email: string | undefined) {
+    this.tmp.setAccount(email)
+  }
+
+  private rawPortForwards() {
+    return this.tmp.run((c) => c.call<Raw>(Op.PORT_FORWARDING_LIST_GET, null))
+  }
+
+  async portForwards(): Promise<PortForwardState> {
+    if (!this.tmp.account) return { status: "needs_account", rules: [], max: 16 }
+    const res = await this.rawPortForwards()
+    const list: Raw[] = Array.isArray(res?.port_forwarding_list) ? res.port_forwarding_list : []
+    return { status: "ready", account: this.tmp.account, rules: list.map(mapPortForward), max: num(res?.port_forwarding_list_max_count) || 16 }
+  }
+
+  /** service_type spellings to try: the app sends the Gson enum name, which some firmwares (the X55) reject as -2303 */
+  private serviceTypes: (string | undefined)[] = ["CUSTOM", "custom", undefined]
+
+  /**
+   * Sends an add/modify, trying the next service_type spelling while the router answers
+   * -2303 ("Invalid Service Type."). A rejected request changes nothing; the first spelling
+   * the router accepts is kept for later calls.
+   */
+  private async withServiceType(send: (serviceType: string | undefined) => Promise<unknown>) {
+    for (let i = 0; i < this.serviceTypes.length; i++) {
+      try {
+        await send(this.serviceTypes[i])
+        if (i > 0) this.serviceTypes = [this.serviceTypes[i]]
+        return
+      } catch (err) {
+        const invalidType = err instanceof DecoError && err.key === "router_error" && Number(err.params.code) === -2303
+        if (!invalidType || i === this.serviceTypes.length - 1) throw err
+      }
+    }
+  }
+
+  async addPortForward(r: PortForwardInput) {
+    await this.withServiceType((serviceType) =>
+      this.tmp.run((c) =>
+        c.call(Op.PORT_FORWARDING_ADD, {
+          ...(serviceType ? { service_type: serviceType } : {}),
+          service_name: toB64(r.name),
+          protocol: r.protocol,
+          external_port: r.externalPort,
+          internal_ip: r.internalIp,
+          internal_port: r.internalPort,
+        }),
+      ),
+    )
+  }
+
+  async modifyPortForward(id: string, r: PortForwardInput) {
+    const res = await this.rawPortForwards()
+    const cur = (Array.isArray(res?.port_forwarding_list) ? (res.port_forwarding_list as Raw[]) : []).find((x) => String(x.port_forwarding_id) === id)
+    if (!cur) throw new DecoError("no_port_forward", "That rule no longer exists", 404)
+    const fields = {
+      service_name: toB64(r.name),
+      protocol: r.protocol,
+      external_port: r.externalPort,
+      internal_ip: r.internalIp,
+      internal_port: r.internalPort,
+    }
+    // Keep what the dashboard does not edit (service type as the router spelled it, external IP/subnet on models that have them).
+    if (cur.service_type) {
+      await this.tmp.run((c) => c.call(Op.PORT_FORWARDING_MODIFY, { ...cur, ...fields }))
+      return
+    }
+    await this.withServiceType((serviceType) =>
+      this.tmp.run((c) => c.call(Op.PORT_FORWARDING_MODIFY, { ...cur, ...(serviceType ? { service_type: serviceType } : {}), ...fields })),
+    )
+  }
+
+  async removePortForward(id: string) {
+    await this.tmp.run((c) => c.call(Op.PORT_FORWARDING_DELETE, { port_forwarding_id: id }))
   }
 
   raw(path: string, payload: unknown) {

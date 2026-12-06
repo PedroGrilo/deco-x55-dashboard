@@ -8,6 +8,7 @@ import { Hono, type Context } from "hono"
 import { bodyLimit } from "hono/body-limit"
 import { deleteCookie, getCookie, setCookie } from "hono/cookie"
 import { secureHeaders } from "hono/secure-headers"
+import { parseAccountEmail, parsePortForward } from "../shared/portforward.ts"
 import type { SessionInfo } from "../shared/types.ts"
 import { RealDecoApi, type DecoApi } from "./deco/api.ts"
 import { DemoDecoApi } from "./deco/demo.ts"
@@ -18,6 +19,8 @@ import { Tracker } from "./tracker.ts"
 
 const PORT = Number(process.env.PORT ?? 8080)
 const DEFAULT_HOST = process.env.DECO_HOST ?? "192.168.1.254"
+/** E-mail of the TP-Link account that owns the Deco; port forwarding needs it (it can also be entered in the dashboard). */
+const DEFAULT_ACCOUNT = parseAccountEmail(process.env.DECO_ACCOUNT_EMAIL ?? "") ?? undefined
 const ALLOW_DEMO = process.env.ALLOW_DEMO !== "false"
 const ALLOW_PUBLIC_HOSTS = process.env.ALLOW_PUBLIC_HOSTS === "true"
 const TRUST_PROXY = process.env.TRUST_PROXY === "true"
@@ -208,6 +211,7 @@ app.post("/api/login", async (c) => {
       await api.login()
       // Labels belong to the router, not to the password: keep them when the password changes.
       entry = { api, tracker: new Tracker(), memory: new RouterMemory(dataFile, target, FORGET_AFTER_DAYS) }
+      api.setAccount(entry.memory.account ?? DEFAULT_ACCOUNT)
     }
   }
   entries.set(key, entry)
@@ -251,6 +255,7 @@ const heavy = async (c: Context, next: () => Promise<void>) => {
 for (const path of [
   "/api/logs", "/api/wifi", "/api/reboot", "/api/raw", "/api/time", "/api/firmware/check", "/api/firmware/upgrade",
   "/api/clients/:mac/rename", "/api/clients/:mac/block", "/api/clients/:mac/unblock", "/api/blocked", "/api/reservations", "/api/reservations/:mac",
+  "/api/port-forwarding", "/api/port-forwarding/*",
 ]) app.use(path, heavy)
 
 app.get("/api/logs", async (c) => c.json(await current(c)!.api.logs()))
@@ -329,6 +334,57 @@ app.delete("/api/reservations/:mac", async (c) => {
   const mac = parseMac(c.req.param("mac"))
   if (!mac) return fail(c, 400, "bad_request", "Invalid MAC address")
   await current(c)!.api.removeReservation(mac)
+  return c.json({ ok: true })
+})
+
+// ---- Port forwarding (over the router's local app channel) ----------------------
+
+app.get("/api/port-forwarding", async (c) => c.json(await current(c)!.api.portForwards()))
+
+/** Sets (and checks) the TP-Link account e-mail; null forgets it. Only kept once the router accepts it. */
+app.put("/api/port-forwarding/account", async (c) => {
+  const body = await jsonBody(c)
+  const email = body.email === null ? null : parseAccountEmail(body.email)
+  if (email === null && body.email !== null) return fail(c, 400, "bad_request", "Invalid e-mail address")
+  const e = current(c)!
+  if (email === null) {
+    e.api.setAccount(undefined)
+    if (!e.api.demo) e.memory.account = undefined
+    return c.json(await e.api.portForwards())
+  }
+  const previous = e.memory.account ?? DEFAULT_ACCOUNT
+  e.api.setAccount(email)
+  try {
+    const state = await e.api.portForwards()
+    if (!e.api.demo) e.memory.account = email
+    return c.json(state)
+  } catch (err) {
+    e.api.setAccount(previous)
+    throw err
+  }
+})
+
+const PF_ID = /^[A-Za-z0-9_-]{1,64}$/
+
+app.post("/api/port-forwarding", async (c) => {
+  const rule = parsePortForward(await jsonBody(c), parseLanIp)
+  if (!rule) return fail(c, 400, "bad_request", "Invalid port forwarding rule")
+  await current(c)!.api.addPortForward(rule)
+  return c.json({ ok: true })
+})
+
+app.put("/api/port-forwarding/:id", async (c) => {
+  const id = c.req.param("id")
+  const rule = parsePortForward(await jsonBody(c), parseLanIp)
+  if (!PF_ID.test(id) || !rule) return fail(c, 400, "bad_request", "Invalid port forwarding rule")
+  await current(c)!.api.modifyPortForward(id, rule)
+  return c.json({ ok: true })
+})
+
+app.delete("/api/port-forwarding/:id", async (c) => {
+  const id = c.req.param("id")
+  if (!PF_ID.test(id)) return fail(c, 400, "bad_request", "Invalid rule")
+  await current(c)!.api.removePortForward(id)
   return c.json({ ok: true })
 })
 

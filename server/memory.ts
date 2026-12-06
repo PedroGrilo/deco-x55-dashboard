@@ -27,6 +27,8 @@ export interface RouterData {
   clients: Record<string, Label>
   nodes: Record<string, Label>
   known: Record<string, Known>
+  /** e-mail of the TP-Link account that owns the router (its local app channel logs in with it) */
+  account?: string
 }
 
 export const emptyRouter = (): RouterData => ({ clients: {}, nodes: {}, known: {} })
@@ -182,6 +184,16 @@ export class RouterMemory {
 
   labelNode(mac: string, u: LabelUpdate) {
     this.label(this.r.nodes, mac, u)
+  }
+
+  get account(): string | undefined {
+    return this.r.account
+  }
+
+  set account(email: string | undefined) {
+    if (email) this.r.account = email
+    else delete this.r.account
+    this.file.changed()
   }
 
   /** Forgets offline clients (name and note included). Online ones are skipped: they would come straight back. */

@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { CopyButton } from "@/components/copy-button"
 import { LatencyChart } from "@/components/LatencyChart"
 import { PageHeader } from "@/components/PageHeader"
+import { PortForwarding } from "@/components/PortForwarding"
 import { StatusDot } from "@/components/StatusDot"
 
 function Row({ label, value, mono = true }: { label: string; value?: string; mono?: boolean }) {
@@ -117,6 +118,7 @@ export default function InternetPage() {
               </div>
             </>
           )}
+          <PortForwarding className="lg:col-span-2" />
         </div>
       )}
     </div>

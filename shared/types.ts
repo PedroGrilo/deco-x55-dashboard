@@ -226,3 +226,32 @@ export interface SessionInfo {
   /** where custom names, notes and remembered clients are kept */
   storage?: "file" | "memory"
 }
+
+export type PortProtocol = "ALL" | "TCP" | "UDP"
+
+/** A port forwarding (virtual server) rule: traffic from the Internet to a port goes to a device on the LAN. */
+export interface PortForward {
+  id: string
+  name: string
+  protocol: PortProtocol
+  /** a port ("8080") or a range ("8000-8010") */
+  externalPort: string
+  internalIp: string
+  /** a port or a range, like externalPort */
+  internalPort: string
+}
+
+export type PortForwardInput = Omit<PortForward, "id">
+
+export interface PortForwardState {
+  /**
+   * The router only manages port forwarding over its local app channel, which logs in with
+   * the TP-Link account: "needs_account" until the dashboard knows that account's e-mail.
+   */
+  status: "ready" | "needs_account"
+  /** the TP-Link account e-mail in use */
+  account?: string
+  rules: PortForward[]
+  /** how many rules the router holds */
+  max: number
+}

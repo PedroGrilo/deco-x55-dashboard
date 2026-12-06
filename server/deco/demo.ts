@@ -1,4 +1,4 @@
-import type { BlockedClient, Client, DecoNode, FirmwareJob, FirmwareNode, IotNetwork, LogsResponse, Overview, Reservation, TimeSettings, WifiBand, WifiUpdate } from "../../shared/types.ts"
+import type { BlockedClient, Client, DecoNode, FirmwareJob, FirmwareNode, IotNetwork, LogsResponse, Overview, PortForward, PortForwardInput, Reservation, TimeSettings, WifiBand, WifiUpdate } from "../../shared/types.ts"
 import { timezoneOffset } from "../../shared/timezones.ts"
 import { DecoError, sleep, type DecoApi } from "./common.ts"
 
@@ -56,6 +56,12 @@ export class DemoDecoApi implements DecoApi {
 
   private blockList: BlockedClient[] = [{ mac: "3C-22-FB-0A-77-19", name: "Telemóvel desconhecido", clientType: "phone" }]
   private reserved: Reservation[] = []
+  private account?: string = "owner@example.com"
+  private forwards: PortForward[] = [
+    { id: "1", name: "Plex", protocol: "TCP", externalPort: "32400", internalIp: "192.168.1.20", internalPort: "32400" },
+    { id: "2", name: "Minecraft", protocol: "ALL", externalPort: "25565", internalIp: "192.168.1.31", internalPort: "25565" },
+  ]
+  private nextForwardId = 3
   private seeded = false
 
   async login() {
@@ -230,6 +236,48 @@ export class DemoDecoApi implements DecoApi {
     await this.login()
     if (!this.reserved.some((x) => x.mac === mac)) throw new DecoError("no_reservation", "This client has no reserved IP", 404)
     this.reserved = this.reserved.filter((x) => x.mac !== mac)
+  }
+
+  setAccount(email: string | undefined) {
+    this.account = email
+  }
+
+  async portForwards() {
+    await this.login()
+    if (!this.account) return { status: "needs_account" as const, rules: [], max: 16 }
+    return { status: "ready" as const, account: this.account, rules: structuredClone(this.forwards), max: 16 }
+  }
+
+  private assertFreePort(r: PortForwardInput, id?: string) {
+    const range = (s: string) => s.split("-").map(Number) as [number, number?]
+    const [a1, b1 = a1] = range(r.externalPort)
+    for (const f of this.forwards) {
+      if (f.id === id) continue
+      const [a2, b2 = a2] = range(f.externalPort)
+      const sameProto = r.protocol === "ALL" || f.protocol === "ALL" || r.protocol === f.protocol
+      if (sameProto && a1 <= b2 && a2 <= b1) throw new DecoError("router_error", "The router returned error -1", 502, -1, { code: -1 })
+    }
+  }
+
+  async addPortForward(r: PortForwardInput) {
+    await this.login()
+    if (this.forwards.length >= 16) throw new DecoError("router_error", "The router returned error -1", 502, -1, { code: -1 })
+    this.assertFreePort(r)
+    this.forwards.push({ id: String(this.nextForwardId++), ...r })
+  }
+
+  async modifyPortForward(id: string, r: PortForwardInput) {
+    await this.login()
+    const cur = this.forwards.find((f) => f.id === id)
+    if (!cur) throw new DecoError("no_port_forward", "That rule no longer exists", 404)
+    this.assertFreePort(r, id)
+    Object.assign(cur, r)
+  }
+
+  async removePortForward(id: string) {
+    await this.login()
+    if (!this.forwards.some((f) => f.id === id)) throw new DecoError("no_port_forward", "That rule no longer exists", 404)
+    this.forwards = this.forwards.filter((f) => f.id !== id)
   }
 
   async raw(path: string, payload: unknown) {

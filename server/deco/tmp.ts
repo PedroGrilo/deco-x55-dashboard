@@ -26,13 +26,16 @@
  *       [12..15]=totalBodyLen(BE32) | [16..19]=fragmentOffset(BE32)
  *   - Business session: allocToken (opcode 1, null body) first, then real ops.
  *
- * READS are proven end-to-end. WRITES (NICKNAME_SET 16387, CLIENT_LIST_BLOCK 16407,
- * IP_RESERVATION_LIST_ADD 16577, PORT_FORWARDING_ADD 16561, …) use this same framing
- * but are NOT yet confirmed on hardware — see runSafeWriteProbe() and keep them gated
- * until a no-op write round-trips.
+ *   - Command bodies are wrapped like the app's TMPParams: {"config_version": <ms>, "params": {…}};
+ *     replies are {"error_code": n, "result": {…}}. Writes are rejected without the wrapper.
+ *
+ * Verified on an X55 (fw 1.7.5): port forwarding list / add / modify / delete. Other write
+ * opcodes (NICKNAME_SET, CLIENT_LIST_BLOCK, …) use the same framing but are untested.
  */
 import { createHash } from "node:crypto"
+import { inflateSync } from "node:zlib"
 import { Client, type ClientChannel } from "ssh2"
+import { DecoError } from "./common.ts"
 
 export const TMP_SSH_PORT = 20001
 const TMP_SERVER_PORT = 20002
@@ -55,7 +58,10 @@ export const Op = {
   CLIENT_LIST_BLOCK: 16407,
   BLOCKED_LIST_UNBLOCK: 16409,
   PARENT_CTRL_INTERNET_BLOCK: 16430,
+  PORT_FORWARDING_LIST_GET: 16560,
   PORT_FORWARDING_ADD: 16561,
+  PORT_FORWARDING_MODIFY: 16562,
+  PORT_FORWARDING_DELETE: 16563,
   IP_RESERVATION_LIST_ADD: 16577,
   DEVICE_NETWORK_REMOVE: 16919,
 } as const
@@ -183,13 +189,19 @@ export interface BusinessReply {
   opcode: number
   code: number
   tid: number
+  /** set when the body is compressed (type bit 8) */
+  compressed: boolean
+  /** length of the whole body across fragments */
+  totalLen: number
   body: Buffer
 }
 function parseBusinessReply(p: Buffer): BusinessReply {
   return {
     opcode: p.length >= 4 ? p.readUInt16BE(2) : -1,
+    compressed: p.length >= 5 ? (p[4] & 8) !== 0 : false,
     code: p.length >= 6 ? p[5] : -1,
     tid: p.length >= 8 ? p.readUInt16BE(6) : -1,
+    totalLen: p.length >= 16 ? p.readUInt32BE(12) : 0,
     body: p.length >= 20 ? p.subarray(20) : Buffer.alloc(0),
   }
 }
@@ -259,8 +271,57 @@ export class TmpClient {
     if (!this.stream || !this.reader) throw new TmpError("tmp_not_connected")
     const payload = body == null ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body), "utf8")
     this.stream.write(buildTmpData(buildBusiness(opcode, this.tid++, payload)))
-    const rep = await this.reader.next()
-    return parseBusinessReply(rep.payload)
+    const first = await this.nextData()
+    // Long replies arrive in several fragments, each with its own business header.
+    const parts = [first.body]
+    let got = first.body.length
+    while (got < first.totalLen) {
+      const more = await this.nextData()
+      parts.push(more.body)
+      got += more.body.length
+    }
+    return { ...first, body: Buffer.concat(parts) }
+  }
+
+  private async nextData(): Promise<BusinessReply> {
+    for (;;) {
+      const pkt = await this.reader!.next(10_000)
+      if (pkt.type === 5) return parseBusinessReply(pkt.payload)
+      // anything else (keep-alives, acks) carries no reply
+    }
+  }
+
+  /**
+   * Sends one op (wrapped like the app does) and returns its `result`. Replies look like {"error_code":0,"result":{…}};
+   * a non-zero error_code (or business code) becomes a DecoError.
+   */
+  async call<T = Record<string, any>>(opcode: number, params: unknown): Promise<T> {
+    // The app wraps every mesh command as TMPParams {config_version, params} (Gson drops a null params).
+    // Reads work without it, but writes are rejected (-2303 / "invalid args") unless it is there.
+    const body = params == null ? { config_version: Date.now() } : { config_version: Date.now(), params }
+    const r = await this.request(opcode, body)
+    let text = ""
+    if (r.body.length) {
+      try {
+        text = (r.compressed ? inflateSync(r.body) : r.body).toString("utf8")
+      } catch {
+        text = r.body.toString("utf8")
+      }
+    }
+    let json: Record<string, any> = {}
+    try {
+      json = text ? JSON.parse(text) : {}
+    } catch {
+      throw new DecoError("router_bad_reply", "The router sent a reply the dashboard could not read", 502)
+    }
+    const code = Number(json.error_code ?? (r.code || 0))
+    if (code !== 0) {
+      // Rule data only (the credential is never part of a business body): enough to see what the router refused.
+      // -2303 ("Invalid Service Type.") is expected once per process: the port-forwarding code retries other spellings.
+      if (code !== -2303) console.warn(`[tmp] op ${opcode} failed with ${code}; sent ${JSON.stringify(body)}; got ${text.slice(0, 500)}`)
+      throw new DecoError("router_error", `The router returned error ${code}`, 502, code, { code })
+    }
+    return (json.result ?? {}) as T
   }
 
   /** READ: full device list (both mesh nodes). Proven. */
@@ -272,6 +333,11 @@ export class TmpClient {
 
   close(): void {
     try {
+      this.stream?.end()
+    } catch {
+      /* ignore */
+    }
+    try {
       this.conn?.end()
     } catch {
       /* ignore */
@@ -279,5 +345,121 @@ export class TmpClient {
     this.conn = undefined
     this.stream = undefined
     this.reader = undefined
+  }
+}
+
+/**
+ * Reads the router's SSH lockout state without spending a password attempt: TP-Link's
+ * Dropbear lists remainAttempts / failedAttempts among the auth methods it offers after
+ * a "none" login. Null when the router does not say (or cannot be reached).
+ */
+export function tmpLockState(host: string, timeoutMs = 8000): Promise<{ remain: number; failed: number } | null> {
+  return new Promise((resolve) => {
+    const conn = new Client()
+    let done = false
+    const finish = (v: { remain: number; failed: number } | null) => {
+      if (done) return
+      done = true
+      try {
+        conn.end()
+      } catch {
+        /* ignore */
+      }
+      resolve(v)
+    }
+    conn.on("ready", () => finish(null))
+    conn.on("error", () => finish(null))
+    conn.connect({
+      host,
+      port: TMP_SSH_PORT,
+      username: "admin",
+      readyTimeout: timeoutMs,
+      authHandler: (methodsLeft: string[] | null) => {
+        if (methodsLeft === null) return "none"
+        const flat = methodsLeft.join(",")
+        const remain = /remainAttempts[^0-9-]*(-?\d+)/i.exec(flat)
+        const failed = /failedAttempts[^0-9-]*(-?\d+)/i.exec(flat)
+        finish(remain ? { remain: Number(remain[1]), failed: failed ? Number(failed[1]) : 0 } : null)
+        return false
+      },
+      algorithms: {
+        serverHostKey: ["ssh-rsa", "rsa-sha2-256", "rsa-sha2-512", "ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp521"],
+      },
+    } as any)
+    setTimeout(() => finish(null), timeoutMs + 1000).unref()
+  })
+}
+
+/**
+ * Owns the router's local TMP channel for one dashboard login. Requests are run one at a
+ * time on a fresh connection. The router locks its SSH for two hours after 10 failed
+ * logins, so a credential that was rejected once is never tried again, and a new one is
+ * only tried while the router still has attempts to spare.
+ */
+export class TmpChannel {
+  private email?: string
+  private verified = false
+  private rejected?: string
+  private queue: Promise<unknown> = Promise.resolve()
+  private host: string
+
+  /** `router` may be a bare address or the web URL ("https://192.168.1.254"); only the host is used. */
+  constructor(
+    router: string,
+    private password: string,
+  ) {
+    let host = router.trim()
+    try {
+      if (/^[a-z]+:\/\//i.test(host)) host = new URL(host).hostname
+    } catch {
+      /* keep as given */
+    }
+    this.host = host.replace(/^\[(.*)\]$/, "$1")
+  }
+
+  get account(): string | undefined {
+    return this.email
+  }
+
+  setAccount(email: string | undefined) {
+    const next = email?.trim() || undefined
+    if (next === this.email) return
+    this.email = next
+    this.verified = false
+  }
+
+  run<T>(fn: (c: TmpClient) => Promise<T>): Promise<T> {
+    const p = this.queue.then(() => this.runNow(fn))
+    this.queue = p.catch(() => {})
+    return p
+  }
+
+  private async runNow<T>(fn: (c: TmpClient) => Promise<T>): Promise<T> {
+    const email = this.email
+    if (!email) throw new DecoError("tmp_account_required", "Enter the e-mail of the TP-Link account that owns the Deco", 409)
+    if (this.rejected === email) throw new DecoError("tmp_auth_failed", "The router did not accept this TP-Link account", 403)
+    if (!this.verified) {
+      const lock = await tmpLockState(this.host)
+      if (lock && lock.remain <= 2) {
+        throw new DecoError("tmp_locked", "The router has locked its local login after too many failed attempts; try again in two hours", 423)
+      }
+    }
+    const client = new TmpClient(this.host, deriveLocalCredential(email, this.password))
+    try {
+      try {
+        await client.connect()
+      } catch (err) {
+        if (err instanceof TmpError && err.message === "tmp_auth_failed") {
+          this.rejected = email
+          throw new DecoError("tmp_auth_failed", "The router did not accept this TP-Link account", 403)
+        }
+        if (err instanceof DecoError) throw err
+        throw new DecoError("tmp_unreachable", `Could not open the router's local control channel: ${(err as Error).message}`, 502)
+      }
+      this.verified = true
+      return await fn(client)
+    } finally {
+      client.close()
+    }
   }
 }

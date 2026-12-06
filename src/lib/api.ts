@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react"
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import type { BlockedClient, FirmwareJob, FirmwareNode, LabelUpdate, LogsResponse, Overview, Reservation, SessionInfo, TimeSettings, WifiUpdate } from "../../shared/types"
+import type { BlockedClient, FirmwareJob, FirmwareNode, LabelUpdate, LogsResponse, Overview, PortForwardInput, PortForwardState, Reservation, SessionInfo, TimeSettings, WifiUpdate } from "../../shared/types"
 
 export class ApiError extends Error {
   constructor(
@@ -65,6 +65,12 @@ export const api = {
   addReservation: (r: Reservation) => http("/api/reservations", { json: r }),
   modifyReservation: (mac: string, ip: string) => http(`/api/reservations/${encodeURIComponent(mac)}`, { method: "PUT", json: { ip } }),
   removeReservation: (mac: string) => http(`/api/reservations/${encodeURIComponent(mac)}`, { method: "DELETE" }),
+  portForwards: () => http<PortForwardState>("/api/port-forwarding"),
+  /** checks the TP-Link account e-mail with the router and keeps it; null forgets it */
+  setPortForwardAccount: (email: string | null) => http<PortForwardState>("/api/port-forwarding/account", { method: "PUT", json: { email } }),
+  addPortForward: (r: PortForwardInput) => http("/api/port-forwarding", { json: r }),
+  modifyPortForward: (id: string, r: PortForwardInput) => http(`/api/port-forwarding/${encodeURIComponent(id)}`, { method: "PUT", json: r }),
+  removePortForward: (id: string) => http(`/api/port-forwarding/${encodeURIComponent(id)}`, { method: "DELETE" }),
 }
 
 // ---- Rolling history of totals, kept for the whole browser session --------
@@ -197,6 +203,14 @@ export function useBlocked() {
 /** DHCP address reservations. */
 export function useReservations() {
   return useQuery({ queryKey: ["reservations"], queryFn: api.reservations, staleTime: 30_000, retry: noRetryOnAuth })
+}
+
+/**
+ * Port forwarding rules. Each read opens the router's local app channel (a second or two),
+ * and a failed login there must not be repeated, so this never retries on its own.
+ */
+export function usePortForwards() {
+  return useQuery({ queryKey: ["port-forwarding"], queryFn: api.portForwards, staleTime: 60_000, retry: false, refetchOnWindowFocus: false })
 }
 
 /** Runs a mutation that changes the router, then refreshes the given lists and the overview. */

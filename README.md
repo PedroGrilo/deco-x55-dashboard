@@ -36,7 +36,7 @@ It runs as one small Docker container on your own hardware (home server, NAS, Ra
 | **Client actions** | Custom names and notes, rename on the Deco itself, block and unblock, fixed IPs (DHCP reservations), last-seen time for offline clients, forget old clients. |
 | **Decos** | Model, firmware, IP, backhaul, signal and throughput for each node; names, notes, per-node reboot, firmware check and online update. |
 | **Wi‑Fi** | Turn the 2.4 / 5 GHz bands, the guest network and the IoT network on or off; change SSIDs and passwords. |
-| **Internet** | Connection quality over time (latency and failed probes), WAN and LAN details. |
+| **Internet** | Connection quality over time (latency and failed probes), WAN and LAN details, and port forwarding rules (add, edit, remove). |
 | **Activity** | Network events (clients joining and leaving, Decos or the Internet going down) and the router's own system log. |
 | **System** | Router time zone, network-wide reboot and a raw API console for exploring what your firmware supports. |
 
@@ -138,6 +138,7 @@ All options are environment variables (set them in `docker-compose.yml`).
 | Variable | Default | Description |
 | --- | --- | --- |
 | `DECO_HOST` | `192.168.1.254` | Address of the main Deco, pre-filled on the sign-in screen. |
+| `DECO_ACCOUNT_EMAIL` | | E-mail of the TP-Link account that owns the Deco. Port forwarding needs it (see below); you can also enter it on the Internet page, where it is saved in `DATA_DIR`. |
 | `PORT` | `8080` | HTTP port of the dashboard. |
 | `SESSION_TTL_HOURS` | `12` | Hours of inactivity before a session expires. |
 | `ALLOW_DEMO` | `true` | Allow signing in with the address `demo` to explore the UI with fake data. |
@@ -176,11 +177,14 @@ The Deco exposes the same encrypted API its own local web interface uses:
 2. The server signs in with the RSA-encrypted password and a random AES-128 key. Every request body is AES-CBC encrypted and signed over the key, `md5("admin" + password)` and the sequence number.
 3. Requests then go to `/cgi-bin/luci/;stok=<token>/admin/...`, for example `admin/client?form=client_list`.
 
+**Port forwarding** is not in that API. The dashboard manages it the way the Deco app does on your network: over the Deco's own SSH service on port 20001, tunnelled to its local app server (TMP protocol). That channel signs in with the TP-Link account, as `sha1(account e-mail)` plus the account password, so the dashboard needs the e-mail once. Nothing goes through TP-Link's cloud. The Deco locks this channel for two hours after 10 failed logins, so the dashboard never retries a rejected e-mail and refuses to try a new one when the router has two attempts or fewer left.
+
 Snapshots are served from memory and refreshed in the background, with several router requests in flight at once, so pages load instantly even though the Deco takes about a second per request. All browsers share one router session, because the Deco keeps only one local admin session alive; signing in to the Deco's own web interface may therefore sign the dashboard out.
 
 ## Limitations
 
-- Parental controls, QoS, port forwarding and renaming the Decos on the router are not available through the local API (those modules answer 404 on the X55) and still need the Deco app.
+- Parental controls, QoS and renaming the Decos on the router are not available through the local API (those modules answer 404 on the X55) and still need the Deco app.
+- Port forwarding is built from the Deco app's protocol and has been tested on an X55 (firmware 1.7.5); other models may differ.
 - Wi‑Fi transmit power is not exposed by the X55's local API.
 - After several failed sign-ins the Deco locks local login for a while.
 - History (traffic chart, latency, events, per-client traffic) is not persisted.
