@@ -14,6 +14,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { CommandPalette } from "@/components/CommandPalette"
 import { Kbd } from "@/components/kbd"
 import { StatusDot } from "@/components/StatusDot"
+import { DemoBanner } from "@/components/DemoBanner"
 import { BrandMark } from "./BrandMark"
 import { NAV } from "./nav"
 import { LangMenu, ThemeMenu } from "./Toggles"
@@ -117,6 +118,7 @@ export function AppShell() {
       </Sheet>
 
       <div className="flex min-w-0 flex-1 flex-col">
+        <DemoBanner />
         <header className="glass-bar sticky top-0 z-20 flex h-14 items-center gap-2 border-b px-4 md:px-6">
           <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={() => setMobileOpen(true)} aria-label={t("nav.menu")}>
             <Menu className="size-5" />

@@ -40,6 +40,8 @@ export const en: Record<TKey, string> = {
   "lang.label": "Language",
 
   "shell.demo": "Demo mode",
+  "demo.banner": "This is a live demo with sample data: nothing here touches a real network.",
+  "demo.install": "Install it on your network",
   "shell.connection_error": "Connection error",
   "shell.connected_to": "Connected to",
   "shell.updated_at": "Updated at {time}",

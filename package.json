@@ -1,8 +1,25 @@
 {
-  "name": "deco-x55-dashboard",
+  "name": "tplink-deco-dashboard",
   "private": true,
   "version": "0.1.0",
+  "description": "Self-hosted web dashboard for TP-Link Deco mesh Wi-Fi (local API, no cloud).",
   "license": "MIT",
+  "homepage": "https://pedrogrilo.github.io/tplink-deco-dashboard/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/PedroGrilo/tplink-deco-dashboard.git"
+  },
+  "keywords": [
+    "tp-link",
+    "deco",
+    "mesh",
+    "wifi",
+    "router",
+    "dashboard",
+    "self-hosted",
+    "homelab",
+    "docker"
+  ],
   "type": "module",
   "scripts": {
     "dev": "concurrently -k -n server,web -c blue,green \"npm:dev:server\" \"npm:dev:web\"",

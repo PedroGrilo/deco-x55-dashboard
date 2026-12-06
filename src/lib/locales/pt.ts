@@ -39,6 +39,8 @@ export const pt = {
   "lang.label": "Idioma",
 
   "shell.demo": "Modo demo",
+  "demo.banner": "Estás a ver uma demo com dados de exemplo: nada aqui mexe numa rede real.",
+  "demo.install": "Instalar na tua rede",
   "shell.connection_error": "Erro de ligação",
   "shell.connected_to": "Ligado a",
   "shell.updated_at": "Atualizado às {time}",
