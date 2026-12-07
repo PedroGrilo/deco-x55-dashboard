@@ -453,3 +453,53 @@ export interface ModeChange {
   /** how long the Decos take to restart in the new mode; 0 when they apply it without restarting */
   rebootSeconds: number
 }
+
+// ---- Advanced Wi-Fi (also over the local app channel) ----------------------------
+
+/**
+ * One daily window in which the Wi-Fi is switched off, for the whole mesh. Times are minutes since
+ * midnight in the router's time zone; start >= end means the window ends the next day.
+ */
+export interface WifiScheduleSettings {
+  enable: boolean
+  start: number
+  end: number
+  /** keep 2.4 GHz on during the window (only the other bands go off) */
+  keep24: boolean
+}
+
+export interface WifiScheduleUpdate {
+  enable: boolean
+  /** required when enabling */
+  start?: number
+  end?: number
+  keep24?: boolean
+}
+
+/** on = always lit, off = always dark, night = dark between start and end every day */
+export type LedMode = "on" | "off" | "night"
+
+export interface LedSettings {
+  mode: LedMode
+  /** minutes since midnight, like the Wi-Fi schedule */
+  start: number
+  end: number
+  /** the Decos have their own LED settings (newer firmware); saving here sets them all alike */
+  individual: boolean
+}
+
+export interface LedUpdate {
+  mode: LedMode
+  /** required for "night" */
+  start?: number
+  end?: number
+}
+
+export interface WifiAdvancedSettings {
+  /** like the network settings: "needs_account" until the dashboard knows the TP-Link account e-mail */
+  status: "ready" | "needs_account"
+  account?: string
+  /** each part is null when the router did not answer it (not offered by this model or firmware) */
+  schedule: WifiScheduleSettings | null
+  led: LedSettings | null
+}

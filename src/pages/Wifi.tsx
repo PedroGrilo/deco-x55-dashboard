@@ -1,8 +1,8 @@
 import { useState } from "react"
-import { Eye, EyeOff, Lightbulb, Pencil, Users, Wifi } from "lucide-react"
+import { Eye, EyeOff, Lightbulb, Pencil, QrCode, Users, Wifi } from "lucide-react"
 import { toast } from "sonner"
 import type { BandKey, IotNetwork, WifiBand, WifiUpdate } from "../../shared/types"
-import { useOverview, useWifiMutation } from "@/lib/api"
+import { ApiError, useOverview, useWifiAdvanced, useWifiMutation } from "@/lib/api"
 import { bandLabel } from "@/lib/format"
 import { errorText, useI18n } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
@@ -17,6 +17,10 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { CopyButton } from "@/components/copy-button"
 import { PageHeader } from "@/components/PageHeader"
 import { Spinner } from "@/components/spinner"
+import { AccountForm } from "@/components/AccountForm"
+import { LedCard } from "@/components/wifi/LedCard"
+import { ScheduleCard } from "@/components/wifi/ScheduleCard"
+import { WifiQrDialog } from "@/components/wifi/WifiQrDialog"
 
 type Net = "host" | "guest" | "iot"
 const utf8Length = (s: string) => new TextEncoder().encode(s).length
@@ -54,6 +58,21 @@ function Secret({ value }: { value: string }) {
         </>
       )}
     </span>
+  )
+}
+
+/** Opens a QR code that joins the network. */
+function QrButton({ ssid, password, hidden }: { ssid: string; password: string; hidden?: boolean }) {
+  const { t } = useI18n()
+  const [open, setOpen] = useState(false)
+  if (!ssid) return null
+  return (
+    <>
+      <button onClick={() => setOpen(true)} className="grid size-6 place-items-center rounded-md text-muted-foreground hover:text-foreground" aria-label={t("wifi.qr_show")} title={t("wifi.qr_show")}>
+        <QrCode className="size-3.5" />
+      </button>
+      {open && <WifiQrDialog open onOpenChange={setOpen} ssid={ssid} password={password} hidden={hidden} />}
+    </>
   )
 }
 
@@ -148,7 +167,10 @@ function NetworkCard({ net, bands }: { net: Exclude<Net, "iot">; bands: WifiBand
       <CardContent className="space-y-4">
         <div className="flex min-h-10 items-center justify-between rounded-lg bg-muted/70 px-3 text-sm">
           <span className="text-muted-foreground">{t("common.password")}</span>
-          <Secret value={first.password} />
+          <span className="inline-flex items-center gap-1">
+            <Secret value={first.password} />
+            <QrButton ssid={first.ssid} password={first.password} hidden={first.hidden} />
+          </span>
         </div>
         {net === "guest" && (
           <div className="flex items-center gap-3 rounded-lg border px-3 py-2.5">
@@ -218,7 +240,10 @@ function IotCard({ iot }: { iot: IotNetwork }) {
       <CardContent className="space-y-4">
         <div className="flex min-h-10 items-center justify-between rounded-lg bg-muted/70 px-3 text-sm">
           <span className="text-muted-foreground">{t("common.password")}</span>
-          <Secret value={iot.password} />
+          <span className="inline-flex items-center gap-1">
+            <Secret value={iot.password} />
+            <QrButton ssid={iot.ssid} password={iot.password} />
+          </span>
         </div>
         <div className="divide-y rounded-lg border">
           <div className="flex items-center gap-3 px-3 py-2.5">
@@ -252,6 +277,40 @@ function IotCard({ iot }: { iot: IotNetwork }) {
   )
 }
 
+/** Settings the Deco only changes over its local app channel (needs the TP-Link account e-mail). */
+function Advanced() {
+  const { t } = useI18n()
+  const q = useWifiAdvanced()
+  const accountError = q.error instanceof ApiError && (q.error.key === "tmp_auth_failed" || q.error.key === "tmp_account_required")
+  const s = q.data
+  return (
+    <>
+      <h2 className="pt-2 text-sm font-medium text-muted-foreground lg:col-span-2">{t("wadv.title")}</h2>
+      {q.isPending ? (
+        <>
+          <Skeleton className="h-40 rounded-2xl" />
+          <Skeleton className="h-40 rounded-2xl" />
+        </>
+      ) : s?.status === "needs_account" || accountError ? (
+        <Card className="lg:col-span-2">
+          <CardContent>
+            <AccountForm hint={t("wadv.account_hint")} error={accountError ? q.error : undefined} onDone={() => {}} />
+          </CardContent>
+        </Card>
+      ) : q.error ? (
+        <p className="text-sm text-critical-ink lg:col-span-2">{t("wadv.read_failed", { error: errorText(t, q.error) })}</p>
+      ) : !s?.schedule && !s?.led ? (
+        <p className="text-sm text-muted-foreground lg:col-span-2">{t("wadv.none")}</p>
+      ) : (
+        <>
+          {s.schedule && <ScheduleCard schedule={s.schedule} />}
+          {s.led && <LedCard led={s.led} />}
+        </>
+      )}
+    </>
+  )
+}
+
 export default function WifiPage() {
   const { data, isPending } = useOverview()
   const { t } = useI18n()
@@ -272,6 +331,7 @@ export default function WifiPage() {
           <NetworkCard net="host" bands={data.wifi} />
           <NetworkCard net="guest" bands={data.wifi} />
           {data.iot && <IotCard iot={data.iot} />}
+          <Advanced />
         </div>
       )}
     </div>

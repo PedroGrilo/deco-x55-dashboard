@@ -83,6 +83,11 @@ export const Op = {
   UPNP_SET: 16971,
   DMZ_GET: 17192,
   DMZ_SET: 17193,
+  // --- advanced Wi-Fi (bodies as the app's beans; see server/deco/wifi.ts) ---
+  AUTO_LED_GET: 16410,
+  AUTO_LED_SET: 16411,
+  WIFI_SCHEDULE_GET: 17346,
+  WIFI_SCHEDULE_SET: 17347,
 } as const
 
 export interface LocalCredential {

@@ -10,6 +10,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie"
 import { secureHeaders } from "hono/secure-headers"
 import { parseDdnsUpdate, parseDhcpUpdate, parseDmzUpdate, parseIpv6Update, parseLanUpdate, parseMode, parseVlanUpdate, parseWanUpdate } from "../shared/network.ts"
 import { parseAccountEmail, parsePortForward } from "../shared/portforward.ts"
+import { parseLedUpdate, parseWifiScheduleUpdate } from "../shared/wifi.ts"
 import type { SessionInfo } from "../shared/types.ts"
 import { RealDecoApi, type DecoApi } from "./deco/api.ts"
 import { DemoDecoApi } from "./deco/demo.ts"
@@ -256,7 +257,7 @@ const heavy = async (c: Context, next: () => Promise<void>) => {
 for (const path of [
   "/api/logs", "/api/wifi", "/api/reboot", "/api/raw", "/api/time", "/api/firmware/check", "/api/firmware/upgrade",
   "/api/clients/:mac/rename", "/api/clients/:mac/block", "/api/clients/:mac/unblock", "/api/blocked", "/api/reservations", "/api/reservations/:mac",
-  "/api/port-forwarding", "/api/port-forwarding/*", "/api/account", "/api/network", "/api/network/*",
+  "/api/port-forwarding", "/api/port-forwarding/*", "/api/account", "/api/network", "/api/network/*", "/api/wifi/*",
 ]) app.use(path, heavy)
 
 app.get("/api/logs", async (c) => c.json(await current(c)!.api.logs()))
@@ -416,6 +417,23 @@ for (const [part, parse, apply] of networkRoutes) {
     if (value === null) return fail(c, 400, "bad_request", "Invalid settings")
     const result = await apply(current(c)!.api, value)
     return c.json(result ?? { ok: true })
+  })
+}
+
+// ---- Advanced Wi-Fi (over the router's local app channel) -----------------------
+
+app.get("/api/wifi/advanced", async (c) => c.json(await current(c)!.api.wifiAdvanced()))
+
+const wifiRoutes: [string, (body: Record<string, unknown>) => unknown, (api: DecoApi, v: any) => Promise<unknown>][] = [
+  ["schedule", parseWifiScheduleUpdate, (api, v) => api.setWifiSchedule(v)],
+  ["led", parseLedUpdate, (api, v) => api.setLed(v)],
+]
+for (const [part, parse, apply] of wifiRoutes) {
+  app.put(`/api/wifi/${part}`, async (c) => {
+    const value = parse(await jsonBody(c))
+    if (value === null) return fail(c, 400, "bad_request", "Invalid settings")
+    await apply(current(c)!.api, value)
+    return c.json({ ok: true })
   })
 }
 

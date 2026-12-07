@@ -20,6 +20,9 @@ import type {
   TimeSettings,
   VlanUpdate,
   WanUpdate,
+  LedUpdate,
+  WifiAdvancedSettings,
+  WifiScheduleUpdate,
   WifiUpdate,
 } from "../../shared/types"
 
@@ -104,6 +107,9 @@ export const api = {
   setDmz: (u: { enable: boolean; ip?: string }) => http("/api/network/dmz", { method: "PUT", json: u }),
   setDdns: (u: DdnsUpdate) => http("/api/network/ddns", { method: "PUT", json: u }),
   setMode: (mode: string) => http<ModeChange>("/api/network/mode", { method: "PUT", json: { mode } }),
+  wifiAdvanced: () => http<WifiAdvancedSettings>("/api/wifi/advanced"),
+  setWifiSchedule: (u: WifiScheduleUpdate) => http("/api/wifi/schedule", { method: "PUT", json: u }),
+  setLed: (u: LedUpdate) => http("/api/wifi/led", { method: "PUT", json: u }),
 }
 
 // ---- Rolling history of totals, kept for the whole browser session --------
@@ -259,6 +265,18 @@ export function useNetwork() {
     retry: false,
     refetchOnWindowFocus: false,
     refetchInterval: (q) => ((q.state.data?.ddns?.enable && q.state.data.ddns.status === "connecting") || Date.now() < settleUntil ? 3000 : false),
+  })
+}
+
+/** Wi-Fi schedule and LEDs: like the network settings, one read over the local app channel, never retried on its own. */
+export function useWifiAdvanced() {
+  return useQuery({
+    queryKey: ["wifi-advanced"],
+    queryFn: api.wifiAdvanced,
+    staleTime: 60_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchInterval: () => (Date.now() < settleUntil ? 3000 : false),
   })
 }
 

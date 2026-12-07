@@ -16,6 +16,9 @@ import type {
   TimeSettings,
   VlanUpdate,
   WanUpdate,
+  LedUpdate,
+  WifiAdvancedSettings,
+  WifiScheduleUpdate,
   WifiUpdate,
 } from "../../shared/types.ts"
 
@@ -78,6 +81,10 @@ export interface DecoApi {
   setDdns(u: DdnsUpdate): Promise<void>
   /** switches between router and access point mode; the Decos usually restart */
   setMode(mode: string): Promise<ModeChange>
+  /** Wi-Fi schedule and LEDs, read over the local app channel */
+  wifiAdvanced(): Promise<WifiAdvancedSettings>
+  setWifiSchedule(u: WifiScheduleUpdate): Promise<void>
+  setLed(u: LedUpdate): Promise<void>
   raw(path: string, payload: unknown): Promise<unknown>
   logout(): Promise<void>
 }

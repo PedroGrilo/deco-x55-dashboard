@@ -24,8 +24,11 @@ import type {
   VlanUpdate,
   WanInfo,
   WanUpdate,
+  LedUpdate,
+  WifiAdvancedSettings,
   WifiBand,
   WifiNetwork,
+  WifiScheduleUpdate,
   WifiUpdate,
 } from "../../shared/types.ts"
 import { dhcpProblem, inSubnet, lanProblem } from "../../shared/network.ts"
@@ -47,6 +50,7 @@ import {
   type RawNetwork,
 } from "./network.ts"
 import { Op, TmpChannel, type TmpClient } from "./tmp.ts"
+import { EMPTY_WIFI_ADVANCED, ledParams, mapWifiAdvanced, wifiScheduleParams, type RawWifiAdvanced } from "./wifi.ts"
 
 export { sleep, type DecoApi }
 
@@ -688,6 +692,8 @@ export class RealDecoApi implements DecoApi {
     } finally {
       this.net = undefined
       this.netInflight = undefined
+      this.adv = undefined
+      this.advInflight = undefined
       this.invalidate(true)
     }
   }
@@ -790,6 +796,49 @@ export class RealDecoApi implements DecoApi {
         if (err instanceof DecoError && err.key === "router_error" && Number(err.params.code) === -3301) return { rebootSeconds: 0 }
         throw err
       }
+    })
+  }
+
+  // ---- Advanced Wi-Fi (TMP; requests built like the Deco app's screens, see wifi.ts) ----
+
+  private adv?: { at: number; raw: RawWifiAdvanced }
+  private advInflight?: Promise<RawWifiAdvanced>
+
+  async wifiAdvanced(): Promise<WifiAdvancedSettings> {
+    const account = this.tmp.account
+    if (!account) return { status: "needs_account", ...EMPTY_WIFI_ADVANCED }
+    const ttl = this.settling() ? FRESH_MS : NET_MS
+    let raw = this.adv && Date.now() - this.adv.at <= ttl ? this.adv.raw : undefined
+    if (!raw) {
+      if (!this.advInflight) {
+        const p = this.tmp
+          .run(async (c): Promise<RawWifiAdvanced> => ({ schedule: await this.get(c, Op.WIFI_SCHEDULE_GET), led: await this.get(c, Op.AUTO_LED_GET) }))
+          .then((raw) => {
+            if (this.advInflight === p) this.adv = { at: Date.now(), raw }
+            return raw
+          })
+          .finally(() => {
+            if (this.advInflight === p) this.advInflight = undefined
+          })
+        this.advInflight = p
+      }
+      raw = await this.advInflight
+    }
+    return { status: "ready", account, ...mapWifiAdvanced(raw) }
+  }
+
+  async setWifiSchedule(u: WifiScheduleUpdate) {
+    await this.netChange(async (c) => {
+      await this.need(c, Op.WIFI_SCHEDULE_GET)
+      await c.call(Op.WIFI_SCHEDULE_SET, wifiScheduleParams(u))
+    })
+  }
+
+  async setLed(u: LedUpdate) {
+    await this.netChange(async (c) => {
+      const cur = await this.need(c, Op.AUTO_LED_GET)
+      // Older firmware takes the switch and the night-mode window as two requests, in this order.
+      for (const params of ledParams(cur, u)) await c.call(Op.AUTO_LED_SET, params)
     })
   }
 

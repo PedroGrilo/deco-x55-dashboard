@@ -25,7 +25,12 @@ import type {
   VlanUpdate,
   WanSettings,
   WanUpdate,
+  LedSettings,
+  LedUpdate,
+  WifiAdvancedSettings,
   WifiBand,
+  WifiScheduleSettings,
+  WifiScheduleUpdate,
   WifiUpdate,
 } from "../../shared/types.ts"
 import { dhcpProblem, hostRange, inSubnet, intToIp, ipToInt, lanProblem, subnetOf } from "../../shared/network.ts"
@@ -466,6 +471,25 @@ export class DemoDecoApi implements DecoApi {
     if (this.mode.mode === mode) return { rebootSeconds: 0 }
     this.mode = { ...this.mode, mode }
     return { rebootSeconds: 75 }
+  }
+
+  // ---- Advanced Wi-Fi -------------------------------------------------------------
+
+  private schedule: WifiScheduleSettings = { enable: false, start: 0, end: 7 * 60, keep24: false }
+  private led: LedSettings = { mode: "on", start: 22 * 60, end: 7 * 60, individual: false }
+
+  async wifiAdvanced(): Promise<WifiAdvancedSettings> {
+    await this.login()
+    if (!this.account) return { status: "needs_account", schedule: null, led: null }
+    return structuredClone({ status: "ready" as const, account: this.account, schedule: this.schedule, led: this.led })
+  }
+
+  async setWifiSchedule(u: WifiScheduleUpdate) {
+    this.schedule = u.enable ? { enable: true, start: u.start!, end: u.end!, keep24: Boolean(u.keep24) } : { ...this.schedule, enable: false }
+  }
+
+  async setLed(u: LedUpdate) {
+    this.led = u.mode === "night" ? { ...this.led, mode: "night", start: u.start!, end: u.end! } : { ...this.led, mode: u.mode }
   }
 
   async raw(path: string, payload: unknown) {
