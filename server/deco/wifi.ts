@@ -18,6 +18,7 @@ import type {
   WifiScheduleSettings,
   WifiScheduleUpdate,
   WifiSecurity,
+  WifiUpdate,
 } from "../../shared/types.ts"
 import { MINUTES_PER_DAY, RADIO_BANDS, isOpenMode } from "../../shared/wifi.ts"
 import { toB64 } from "./b64.ts"
@@ -239,6 +240,107 @@ export function guestParams(w: Raw, u: GuestUpdate): Raw {
     put(MAIN_BANDS, { access_duration: u.duration })
   }
   return out
+}
+
+/**
+ * Guest network on/off, name or password, as the Deco app writes them (WIRELESS_SET).
+ * - on/off only: a delta `{guest:{enable}}` per band, like the app's toggle;
+ * - name or password: a fresh guest bean per band that keeps the band's own on/off and security mode;
+ * - a guest network never set up in the app is turned on like the app's first-time screen
+ *   (current name and password, and "always on" where the Deco limits how long guests stay).
+ * 6 GHz guest follows the switch only where the 6 GHz main network is on.
+ */
+export function guestWifiParams(w: Raw, u: { enable?: boolean; ssid?: string; password?: string }): Raw {
+  const bands = presentBands(w, MAIN_BANDS).filter((b) => w[b].guest && typeof w[b].guest === "object")
+  if (!bands.length) throw new DecoError("not_supported", "This Deco does not offer that setting right now", 409)
+  const edit = u.ssid !== undefined || u.password !== undefined
+  const fresh = u.enable === true && w[bands[0]].guest.has_set_guest_network === false
+  const out: Raw = {}
+  for (const b of bands) {
+    const cur: Raw = w[b].guest
+    if (!edit && !fresh) {
+      out[b] = { guest: { enable: u.enable } }
+      continue
+    }
+    const n: Raw = {
+      ssid: u.ssid !== undefined ? toB64(u.ssid) : cur.ssid,
+      password: u.password !== undefined ? toB64(u.password) : cur.password,
+      enable: u.enable ?? cur.enable,
+    }
+    for (const k of ["enable_wpa3", "encryption_mode", "vlan_id"]) if (k in cur) n[k] = cur[k]
+    if (fresh && "access_duration" in cur) n.access_duration = -1
+    out[b] = { guest: n }
+  }
+  if (u.enable !== undefined) {
+    for (const b of presentBands(w, SIX_BANDS)) {
+      if (w[b].guest && typeof w[b].guest === "object") out[b] = { guest: { enable: u.enable && w[b].host?.enable === true } }
+    }
+  }
+  return out
+}
+
+const isObj = (v: unknown): v is Raw => !!v && typeof v === "object"
+
+/**
+ * Main network: per band a fresh host bean like the app's Wi-Fi screen sends
+ * (`{enable, ssid, password, enable_hide_ssid, enable_wpa3?, encryption_mode?}`), with that band's
+ * own on/off. A name, password or hidden change goes to every 2.4/5 GHz band; on/off only to the
+ * bands asked for. 6 GHz is touched only when it is asked for by name.
+ */
+function hostWifiParams(w: Raw, u: WifiUpdate): Raw {
+  const asked = u.bands ? new Set<string>(u.bands) : null
+  const edit = u.ssid !== undefined || u.password !== undefined || u.hidden !== undefined
+  const out: Raw = {}
+  for (const b of presentBands(w, [...MAIN_BANDS, ...SIX_BANDS])) {
+    const cur = w[b].host
+    if (!isObj(cur)) continue
+    const toggled = u.enable !== undefined && (asked ? asked.has(b) : MAIN_BANDS.includes(b))
+    if (!toggled && !(edit && MAIN_BANDS.includes(b))) continue
+    const n: Raw = {
+      enable: toggled ? u.enable : cur.enable,
+      ssid: u.ssid !== undefined ? toB64(u.ssid) : cur.ssid,
+      password: u.password !== undefined ? toB64(u.password) : cur.password,
+      enable_hide_ssid: u.hidden ?? cur.enable_hide_ssid ?? false,
+    }
+    for (const k of ["enable_wpa3", "encryption_mode"]) if (k in cur) n[k] = cur[k]
+    out[b] = { host: n }
+  }
+  if (!Object.keys(out).length) throw new DecoError("not_supported", "This Deco does not offer that setting right now", 409)
+  return out
+}
+
+/**
+ * IoT network, as the app's IoT screen saves it: a full bean on 2.4 GHz and 5 GHz (and band60,
+ * which mirrors 5 GHz), each with its own on/off. Turning the network off turns every band off.
+ */
+function iotWifiParams(w: Raw, u: WifiUpdate): Raw {
+  const bands = presentBands(w, ["band2_4", "band5_1", "band5_2", "band60"]).filter((b) => isObj(w[b].iot))
+  const base = w.band2_4?.iot
+  if (!isObj(base)) throw new DecoError("no_iot", "This Deco has no IoT network", 400)
+  const on = u.enable ?? base.enable === true
+  const out: Raw = {}
+  for (const b of bands) {
+    const cur: Raw = w[b].iot
+    const five = b !== "band2_4"
+    // band5_2 is left alone unless the network is being turned off, like the app does.
+    if (b === "band5_2" && on) continue
+    const enable = !on ? false : five ? (u.enable5g ?? cur.enable === true) : true
+    const n: Raw = {
+      enable,
+      ssid: u.ssid !== undefined ? toB64(u.ssid) : (base.ssid ?? cur.ssid),
+      password: u.password !== undefined ? toB64(u.password) : (base.password ?? cur.password),
+    }
+    for (const k of ["enable_wpa3", "encryption_mode", "need_set_vlan", "vlan_id"]) if (k in cur) n[k] = cur[k]
+    out[b] = { iot: n }
+  }
+  return out
+}
+
+/** Every Wi-Fi change the Wi-Fi page makes, as a WIRELESS_SET body. */
+export function wifiParams(w: Raw, u: WifiUpdate): Raw {
+  if (u.network === "iot") return iotWifiParams(w, u)
+  if (u.network === "guest") return guestWifiParams(w, u)
+  return hostWifiParams(w, u)
 }
 
 export function mapWifiAdvanced(raw: RawWifiAdvanced): Omit<WifiAdvancedSettings, "status" | "account"> {

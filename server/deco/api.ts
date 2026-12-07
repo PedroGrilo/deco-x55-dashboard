@@ -54,7 +54,7 @@ import {
   type RawNetwork,
 } from "./network.ts"
 import { Op, TmpChannel, type TmpClient } from "./tmp.ts"
-import { EMPTY_WIFI_ADVANCED, channelParams, guestParams, ledParams, mapWifiAdvanced, securityParams, wifiScheduleParams, type RawWifiAdvanced } from "./wifi.ts"
+import { EMPTY_WIFI_ADVANCED, channelParams, guestParams, ledParams, mapWifiAdvanced, securityParams, wifiParams, wifiScheduleParams, type RawWifiAdvanced } from "./wifi.ts"
 
 export { sleep, type DecoApi }
 
@@ -347,7 +347,29 @@ export class RealDecoApi implements DecoApi {
     return { host: this.host, demo: false, fetchedAt: Date.now(), nodes, clients, wan, performance, wifi, iot: mapIot(wlanRaw?.iot?.host) }
   }
 
+  /**
+   * The Deco's own web page only reads its Wi-Fi settings; writing them there fails on newer
+   * firmwares (HTTP 500 on the X55). With the TP-Link account known, changes go over the app
+   * channel like the Deco app's; without it the web interface is tried, and a refusal asks for the account.
+   */
   async updateWifi(u: WifiUpdate) {
+    if (this.tmp.account) {
+      await this.netChange(async (c) => {
+        await c.call(Op.WIRELESS_SET, wifiParams(await this.need(c, Op.WIRELESS_GET), u))
+      })
+      return
+    }
+    try {
+      await this.luciWifi(u)
+    } catch (err) {
+      if (err instanceof DecoError && err.key === "unexpected") {
+        throw new DecoError("tmp_account_required", "Enter the e-mail of the TP-Link account that owns the Deco", 409)
+      }
+      throw err
+    }
+  }
+
+  private async luciWifi(u: WifiUpdate) {
     const current = await this.read<Raw>("admin/wireless?form=wlan")
     if (u.network === "iot") {
       if (!current?.iot?.host) throw new DecoError("no_iot", "This Deco has no IoT network", 400)
