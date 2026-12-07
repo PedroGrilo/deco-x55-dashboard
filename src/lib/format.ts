@@ -92,6 +92,7 @@ const bandNames: Record<string, string> = {
   band5_1: "5 GHz",
   band5_2: "5 GHz-2",
   band6: "6 GHz",
+  band6_2: "6 GHz-2",
 }
 
 export function bandLabel(t: TFn, band: string): string {

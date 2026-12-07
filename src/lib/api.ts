@@ -20,7 +20,11 @@ import type {
   TimeSettings,
   VlanUpdate,
   WanUpdate,
+  ChannelChange,
+  ChannelUpdate,
+  GuestUpdate,
   LedUpdate,
+  SecurityUpdate,
   WifiAdvancedSettings,
   WifiScheduleUpdate,
   WifiUpdate,
@@ -110,6 +114,11 @@ export const api = {
   wifiAdvanced: () => http<WifiAdvancedSettings>("/api/wifi/advanced"),
   setWifiSchedule: (u: WifiScheduleUpdate) => http("/api/wifi/schedule", { method: "PUT", json: u }),
   setLed: (u: LedUpdate) => http("/api/wifi/led", { method: "PUT", json: u }),
+  setFastRoaming: (enable: boolean) => http("/api/wifi/roaming", { method: "PUT", json: { enable } }),
+  setBeamforming: (enable: boolean) => http("/api/wifi/beamforming", { method: "PUT", json: { enable } }),
+  setChannel: (u: ChannelUpdate) => http<ChannelChange>("/api/wifi/channel", { method: "PUT", json: u }),
+  setSecurity: (u: SecurityUpdate) => http("/api/wifi/security", { method: "PUT", json: u }),
+  setGuest: (u: GuestUpdate) => http("/api/wifi/guest", { method: "PUT", json: u }),
 }
 
 // ---- Rolling history of totals, kept for the whole browser session --------

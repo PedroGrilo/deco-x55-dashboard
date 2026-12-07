@@ -24,7 +24,11 @@ import type {
   VlanUpdate,
   WanInfo,
   WanUpdate,
+  ChannelChange,
+  ChannelUpdate,
+  GuestUpdate,
   LedUpdate,
+  SecurityUpdate,
   WifiAdvancedSettings,
   WifiBand,
   WifiNetwork,
@@ -50,7 +54,7 @@ import {
   type RawNetwork,
 } from "./network.ts"
 import { Op, TmpChannel, type TmpClient } from "./tmp.ts"
-import { EMPTY_WIFI_ADVANCED, ledParams, mapWifiAdvanced, wifiScheduleParams, type RawWifiAdvanced } from "./wifi.ts"
+import { EMPTY_WIFI_ADVANCED, channelParams, guestParams, ledParams, mapWifiAdvanced, securityParams, wifiScheduleParams, type RawWifiAdvanced } from "./wifi.ts"
 
 export { sleep, type DecoApi }
 
@@ -812,7 +816,16 @@ export class RealDecoApi implements DecoApi {
     if (!raw) {
       if (!this.advInflight) {
         const p = this.tmp
-          .run(async (c): Promise<RawWifiAdvanced> => ({ schedule: await this.get(c, Op.WIFI_SCHEDULE_GET), led: await this.get(c, Op.AUTO_LED_GET) }))
+          .run(
+            async (c): Promise<RawWifiAdvanced> => ({
+              wireless: await this.get(c, Op.WIRELESS_GET),
+              schedule: await this.get(c, Op.WIFI_SCHEDULE_GET),
+              led: await this.get(c, Op.AUTO_LED_GET),
+              roaming: await this.get(c, Op.FAST_ROAMING_GET),
+              beamforming: await this.get(c, Op.BEAMFORMING_GET),
+              channels: await this.get(c, Op.CHANNEL_GET),
+            }),
+          )
           .then((raw) => {
             if (this.advInflight === p) this.adv = { at: Date.now(), raw }
             return raw
@@ -839,6 +852,41 @@ export class RealDecoApi implements DecoApi {
       const cur = await this.need(c, Op.AUTO_LED_GET)
       // Older firmware takes the switch and the night-mode window as two requests, in this order.
       for (const params of ledParams(cur, u)) await c.call(Op.AUTO_LED_SET, params)
+    })
+  }
+
+  async setFastRoaming(enable: boolean) {
+    await this.netChange(async (c) => {
+      await this.need(c, Op.FAST_ROAMING_GET)
+      await c.call(Op.FAST_ROAMING_SET, { enable })
+    })
+  }
+
+  /** Turning beamforming off also turns OFDMA/MU-MIMO off on the firmwares that have it. */
+  async setBeamforming(enable: boolean) {
+    await this.netChange(async (c) => {
+      await this.need(c, Op.BEAMFORMING_GET)
+      await c.call(Op.BEAMFORMING_SET, { enable })
+    })
+  }
+
+  async setChannel(u: ChannelUpdate): Promise<ChannelChange> {
+    return this.netChange(async (c) => {
+      const params = channelParams(await this.need(c, Op.CHANNEL_GET), u)
+      const res = await c.call<Raw>(Op.CHANNEL_SET, params)
+      return { countdown: Math.max(0, num(res?.countdown)) }
+    })
+  }
+
+  async setSecurity(u: SecurityUpdate) {
+    await this.netChange(async (c) => {
+      await c.call(Op.WIRELESS_SET, securityParams(await this.need(c, Op.WIRELESS_GET), u))
+    })
+  }
+
+  async setGuest(u: GuestUpdate) {
+    await this.netChange(async (c) => {
+      await c.call(Op.WIRELESS_SET, guestParams(await this.need(c, Op.WIRELESS_GET), u))
     })
   }
 

@@ -16,7 +16,11 @@ import type {
   TimeSettings,
   VlanUpdate,
   WanUpdate,
+  ChannelChange,
+  ChannelUpdate,
+  GuestUpdate,
   LedUpdate,
+  SecurityUpdate,
   WifiAdvancedSettings,
   WifiScheduleUpdate,
   WifiUpdate,
@@ -85,6 +89,11 @@ export interface DecoApi {
   wifiAdvanced(): Promise<WifiAdvancedSettings>
   setWifiSchedule(u: WifiScheduleUpdate): Promise<void>
   setLed(u: LedUpdate): Promise<void>
+  setFastRoaming(enable: boolean): Promise<void>
+  setBeamforming(enable: boolean): Promise<void>
+  setChannel(u: ChannelUpdate): Promise<ChannelChange>
+  setSecurity(u: SecurityUpdate): Promise<void>
+  setGuest(u: GuestUpdate): Promise<void>
   raw(path: string, payload: unknown): Promise<unknown>
   logout(): Promise<void>
 }

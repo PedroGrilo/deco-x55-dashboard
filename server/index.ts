@@ -10,7 +10,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie"
 import { secureHeaders } from "hono/secure-headers"
 import { parseDdnsUpdate, parseDhcpUpdate, parseDmzUpdate, parseIpv6Update, parseLanUpdate, parseMode, parseVlanUpdate, parseWanUpdate } from "../shared/network.ts"
 import { parseAccountEmail, parsePortForward } from "../shared/portforward.ts"
-import { parseLedUpdate, parseWifiScheduleUpdate } from "../shared/wifi.ts"
+import { parseChannelUpdate, parseEnable, parseGuestUpdate, parseLedUpdate, parseSecurityUpdate, parseWifiScheduleUpdate } from "../shared/wifi.ts"
 import type { SessionInfo } from "../shared/types.ts"
 import { RealDecoApi, type DecoApi } from "./deco/api.ts"
 import { DemoDecoApi } from "./deco/demo.ts"
@@ -427,13 +427,17 @@ app.get("/api/wifi/advanced", async (c) => c.json(await current(c)!.api.wifiAdva
 const wifiRoutes: [string, (body: Record<string, unknown>) => unknown, (api: DecoApi, v: any) => Promise<unknown>][] = [
   ["schedule", parseWifiScheduleUpdate, (api, v) => api.setWifiSchedule(v)],
   ["led", parseLedUpdate, (api, v) => api.setLed(v)],
+  ["roaming", parseEnable, (api, v) => api.setFastRoaming(v)],
+  ["beamforming", parseEnable, (api, v) => api.setBeamforming(v)],
+  ["channel", parseChannelUpdate, (api, v) => api.setChannel(v)],
+  ["security", parseSecurityUpdate, (api, v) => api.setSecurity(v)],
+  ["guest", parseGuestUpdate, (api, v) => api.setGuest(v)],
 ]
 for (const [part, parse, apply] of wifiRoutes) {
   app.put(`/api/wifi/${part}`, async (c) => {
     const value = parse(await jsonBody(c))
     if (value === null) return fail(c, 400, "bad_request", "Invalid settings")
-    await apply(current(c)!.api, value)
-    return c.json({ ok: true })
+    return c.json((await apply(current(c)!.api, value)) ?? { ok: true })
   })
 }
 

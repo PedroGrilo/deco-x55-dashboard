@@ -495,6 +495,75 @@ export interface LedUpdate {
   end?: number
 }
 
+/** Bands as the router's channel settings name them (not the same keys as the Wi-Fi networks). */
+export type RadioBand = "band2_4" | "band5" | "band5_2" | "band6" | "band6_2"
+
+export interface ChannelBand {
+  band: RadioBand
+  /** MHz; null = automatic (2.4 GHz only) */
+  width: number | null
+  /** the channel in use (with autoChannel, the one the router picked); null when unknown */
+  channel: number | null
+  autoChannel: boolean
+  /** this band offers an automatic width */
+  canAutoWidth: boolean
+  /** this firmware lets the channel be chosen (otherwise only the width) */
+  canPickChannel: boolean
+  /** widths the router offers, widest first, each with the channels it allows */
+  options: { width: number; channels: number[] }[]
+}
+
+export interface ChannelSettings {
+  bands: ChannelBand[]
+}
+
+export interface ChannelUpdate {
+  band: RadioBand
+  /** MHz, or null for automatic (2.4 GHz only) */
+  width: number | null
+  /** omit or null for automatic */
+  channel?: number | null
+}
+
+export interface ChannelChange {
+  /** seconds the Decos take to switch (Wi-Fi may be unstable meanwhile); 0 when applied at once */
+  countdown: number
+}
+
+/** Security modes as the router names them. "owe" = Enhanced Open (encrypted, no password). */
+export type SecurityMode = "wpa2" | "wpa2+wpa" | "wpa3" | "wpa3+wpa2" | "owe" | "none"
+
+export interface WifiSecurity {
+  mode: string
+  /** modes this Deco offers for this network */
+  modes: SecurityMode[]
+}
+
+export interface SecurityUpdate {
+  network: "host" | "guest"
+  mode: SecurityMode
+  /** needed when moving from an open network to one with a password */
+  password?: string
+}
+
+/** Guest network options; each is null when this Deco does not offer it. */
+export interface GuestOptions {
+  /** guests can reach the devices on the main network */
+  localAccess: boolean | null
+  /** guests can reach each other */
+  seeEachOther: boolean | null
+  /** seconds the guest network stays on; -1 = always, 0 = off after about 10 idle minutes */
+  duration: number | null
+  /** seconds left, when the router says */
+  remaining: number | null
+}
+
+export interface GuestUpdate {
+  localAccess?: boolean
+  seeEachOther?: boolean
+  duration?: number
+}
+
 export interface WifiAdvancedSettings {
   /** like the network settings: "needs_account" until the dashboard knows the TP-Link account e-mail */
   status: "ready" | "needs_account"
@@ -502,4 +571,10 @@ export interface WifiAdvancedSettings {
   /** each part is null when the router did not answer it (not offered by this model or firmware) */
   schedule: WifiScheduleSettings | null
   led: LedSettings | null
+  /** 802.11r */
+  fastRoaming: { enable: boolean } | null
+  beamforming: { enable: boolean } | null
+  channels: ChannelSettings | null
+  security: { host: WifiSecurity | null; guest: WifiSecurity | null }
+  guest: GuestOptions | null
 }

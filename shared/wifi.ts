@@ -1,4 +1,4 @@
-import type { LedMode, LedUpdate, WifiScheduleUpdate } from "./types.ts"
+import type { ChannelUpdate, GuestUpdate, LedMode, LedUpdate, RadioBand, SecurityMode, SecurityUpdate, WifiScheduleUpdate } from "./types.ts"
 
 // No Node imports: used by the server, the static demo and the dashboard's forms.
 
@@ -40,6 +40,59 @@ export function parseWifiScheduleUpdate(b: Body): WifiScheduleUpdate | null {
   if (!w) return null
   if (b.keep24 !== undefined && typeof b.keep24 !== "boolean") return null
   return { enable: true, ...w, keep24: b.keep24 === true }
+}
+
+export function parseEnable(b: Body): boolean | null {
+  return typeof b.enable === "boolean" ? b.enable : null
+}
+
+export const RADIO_BANDS: RadioBand[] = ["band2_4", "band5", "band5_2", "band6", "band6_2"]
+const WIDTHS = [20, 40, 80, 160, 240, 320]
+
+/** Shape only: whether the router offers that width and channel is checked against what it reports. */
+export function parseChannelUpdate(b: Body): ChannelUpdate | null {
+  const band = b.band as RadioBand
+  if (!RADIO_BANDS.includes(band)) return null
+  const width = b.width === null ? null : WIDTHS.includes(b.width as number) ? (b.width as number) : undefined
+  if (width === undefined || (width === null && band !== "band2_4")) return null
+  const channel = b.channel === undefined || b.channel === null ? null : typeof b.channel === "number" && Number.isInteger(b.channel) && b.channel > 0 && b.channel < 256 ? b.channel : undefined
+  if (channel === undefined) return null
+  return { band, width, channel }
+}
+
+export const SECURITY_MODES: SecurityMode[] = ["wpa3+wpa2", "wpa3", "wpa2", "wpa2+wpa", "owe", "none"]
+/** Modes without a password. */
+export const isOpenMode = (m: string) => m === "none" || m === "owe"
+/** WPA2/WPA3 passphrase: 8–63 printable ASCII characters. */
+export const WPA_PASSPHRASE = /^[\x20-\x7e]{8,63}$/
+
+export function parseSecurityUpdate(b: Body): SecurityUpdate | null {
+  if (b.network !== "host" && b.network !== "guest") return null
+  const mode = b.mode as SecurityMode
+  if (!SECURITY_MODES.includes(mode)) return null
+  const u: SecurityUpdate = { network: b.network, mode }
+  if (b.password !== undefined) {
+    if (typeof b.password !== "string" || !WPA_PASSPHRASE.test(b.password) || isOpenMode(mode)) return null
+    u.password = b.password
+  }
+  return u
+}
+
+/** Guest network lifetimes the Deco app offers (seconds); -1 = always, 0 = off when idle. */
+export const GUEST_DURATIONS = [3600, 14400, 86400, -1, 0]
+
+export function parseGuestUpdate(b: Body): GuestUpdate | null {
+  const u: GuestUpdate = {}
+  for (const k of ["localAccess", "seeEachOther"] as const) {
+    if (b[k] === undefined) continue
+    if (typeof b[k] !== "boolean") return null
+    u[k] = b[k]
+  }
+  if (b.duration !== undefined) {
+    if (!GUEST_DURATIONS.includes(b.duration as number)) return null
+    u.duration = b.duration as number
+  }
+  return Object.keys(u).length ? u : null
 }
 
 const LED_MODES: LedMode[] = ["on", "off", "night"]

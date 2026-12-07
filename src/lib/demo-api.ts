@@ -8,7 +8,7 @@ import { DemoDecoApi } from "../../server/deco/demo.ts"
 import { DecoError } from "../../server/deco/common.ts"
 import { parseDdnsUpdate, parseDhcpUpdate, parseDmzUpdate, parseIpv6Update, parseLanUpdate, parseMode, parseVlanUpdate, parseWanUpdate } from "../../shared/network.ts"
 import { parseAccountEmail, parsePortForward } from "../../shared/portforward.ts"
-import { parseLedUpdate, parseWifiScheduleUpdate } from "../../shared/wifi.ts"
+import { parseChannelUpdate, parseEnable, parseGuestUpdate, parseLedUpdate, parseSecurityUpdate, parseWifiScheduleUpdate } from "../../shared/wifi.ts"
 import { RouterMemory, emptyRouter, parseLabel, type MemoryFile, type RouterData } from "../../server/memory.ts"
 import { Tracker } from "../../server/events.ts"
 import { ApiError } from "./api"
@@ -170,6 +170,11 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
     [
       ["schedule", parseWifiScheduleUpdate, (v) => router.setWifiSchedule(v)],
       ["led", parseLedUpdate, (v) => router.setLed(v)],
+      ["roaming", parseEnable, (v) => router.setFastRoaming(v)],
+      ["beamforming", parseEnable, (v) => router.setBeamforming(v)],
+      ["channel", parseChannelUpdate, (v) => router.setChannel(v)],
+      ["security", parseSecurityUpdate, (v) => router.setSecurity(v)],
+      ["guest", parseGuestUpdate, (v) => router.setGuest(v)],
     ] as [string, (b: Body) => unknown, (v: any) => Promise<unknown>][]
   ).map(([part, parse, apply]): [string, RegExp, Handler] => [
     "PUT",
@@ -177,8 +182,7 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
     async (_, b) => {
       const value = parse(b)
       if (value === null) fail(400, "bad_request", "Invalid settings")
-      await apply(value)
-      return { ok: true }
+      return (await apply(value)) ?? { ok: true }
     },
   ]),
   ["POST", /^port-forwarding$/, async (_, b) => {

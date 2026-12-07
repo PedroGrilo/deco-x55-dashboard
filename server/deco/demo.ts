@@ -25,8 +25,15 @@ import type {
   VlanUpdate,
   WanSettings,
   WanUpdate,
+  ChannelBand,
+  ChannelChange,
+  ChannelUpdate,
+  GuestOptions,
+  GuestUpdate,
   LedSettings,
   LedUpdate,
+  SecurityMode,
+  SecurityUpdate,
   WifiAdvancedSettings,
   WifiBand,
   WifiScheduleSettings,
@@ -36,6 +43,7 @@ import type {
 import { dhcpProblem, hostRange, inSubnet, intToIp, ipToInt, lanProblem, subnetOf } from "../../shared/network.ts"
 import { timezoneOffset } from "../../shared/timezones.ts"
 import { DecoError, sleep, type DecoApi } from "./common.ts"
+import { isOpenMode } from "../../shared/wifi.ts"
 
 /** Fake router used when logging in with host "demo" — handy to try the UI. */
 export class DemoDecoApi implements DecoApi {
@@ -478,10 +486,99 @@ export class DemoDecoApi implements DecoApi {
   private schedule: WifiScheduleSettings = { enable: false, start: 0, end: 7 * 60, keep24: false }
   private led: LedSettings = { mode: "on", start: 22 * 60, end: 7 * 60, individual: false }
 
+  private roaming = true
+  private beamforming = true
+  private channels: ChannelBand[] = [
+    {
+      band: "band2_4",
+      width: null,
+      channel: 6,
+      autoChannel: true,
+      canAutoWidth: true,
+      canPickChannel: true,
+      options: [
+        { width: 40, channels: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] },
+        { width: 20, channels: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] },
+      ],
+    },
+    {
+      band: "band5",
+      width: 80,
+      channel: 44,
+      autoChannel: true,
+      canAutoWidth: false,
+      canPickChannel: true,
+      options: [
+        { width: 160, channels: [36, 40, 44, 48, 52, 56, 60, 64] },
+        { width: 80, channels: [36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112] },
+        { width: 40, channels: [36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120] },
+        { width: 20, channels: [36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140] },
+      ],
+    },
+  ]
+  private security: Record<"host" | "guest", SecurityMode> = { host: "wpa2", guest: "wpa2" }
+  private guestOpts: GuestOptions = { localAccess: false, seeEachOther: false, duration: -1, remaining: null }
+  private static readonly MODES: SecurityMode[] = ["wpa3+wpa2", "wpa3", "wpa2", "wpa2+wpa", "none"]
+
   async wifiAdvanced(): Promise<WifiAdvancedSettings> {
     await this.login()
-    if (!this.account) return { status: "needs_account", schedule: null, led: null }
-    return structuredClone({ status: "ready" as const, account: this.account, schedule: this.schedule, led: this.led })
+    if (!this.account) {
+      return { status: "needs_account", schedule: null, led: null, fastRoaming: null, beamforming: null, channels: null, security: { host: null, guest: null }, guest: null }
+    }
+    return structuredClone({
+      status: "ready" as const,
+      account: this.account,
+      schedule: this.schedule,
+      led: this.led,
+      fastRoaming: { enable: this.roaming },
+      beamforming: { enable: this.beamforming },
+      channels: { bands: this.channels },
+      security: {
+        host: { mode: this.security.host, modes: DemoDecoApi.MODES },
+        guest: { mode: this.security.guest, modes: DemoDecoApi.MODES },
+      },
+      guest: this.guestOpts,
+    })
+  }
+
+  async setFastRoaming(enable: boolean) {
+    this.roaming = enable
+  }
+
+  async setBeamforming(enable: boolean) {
+    this.beamforming = enable
+  }
+
+  async setChannel(u: ChannelUpdate): Promise<ChannelChange> {
+    const b = this.channels.find((c) => c.band === u.band)
+    const opt = u.width === null ? b?.options[0] : b?.options.find((o) => o.width === u.width)
+    if (!b || !opt || (u.width === null && !b.canAutoWidth) || (u.channel != null && !opt.channels.includes(u.channel))) {
+      throw new DecoError("channel_unsupported", "This Deco does not offer that channel or width", 400)
+    }
+    b.width = u.width
+    b.autoChannel = u.channel == null
+    b.channel = u.channel ?? (opt.channels.includes(b.channel ?? -1) ? b.channel : opt.channels[0])
+    return { countdown: 60 }
+  }
+
+  async setSecurity(u: SecurityUpdate) {
+    const was = this.security[u.network]
+    const pick = (b: WifiBand) => (u.network === "host" ? b.host : b.guest)
+    if (isOpenMode(was) && !isOpenMode(u.mode) && !u.password) {
+      throw new DecoError("wifi_password_required", "Choose a password for this network", 400)
+    }
+    this.security[u.network] = u.mode
+    for (const b of this.wifi) {
+      const net = pick(b)
+      if (!net) continue
+      if (isOpenMode(u.mode)) net.password = ""
+      else if (u.password) net.password = u.password
+    }
+  }
+
+  async setGuest(u: GuestUpdate) {
+    this.guestOpts = { ...this.guestOpts, ...u, remaining: u.duration !== undefined && u.duration > 0 ? u.duration : this.guestOpts.remaining }
+    if (u.duration !== undefined && u.duration <= 0) this.guestOpts.remaining = null
   }
 
   async setWifiSchedule(u: WifiScheduleUpdate) {

@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Eye, EyeOff, Lightbulb, Pencil, QrCode, Users, Wifi } from "lucide-react"
+import { Eye, EyeOff, Lightbulb, Pencil, QrCode, ShieldCheck, Users, Wifi } from "lucide-react"
 import { toast } from "sonner"
 import type { BandKey, IotNetwork, WifiBand, WifiUpdate } from "../../shared/types"
 import { ApiError, useOverview, useWifiAdvanced, useWifiMutation } from "@/lib/api"
@@ -18,7 +18,11 @@ import { CopyButton } from "@/components/copy-button"
 import { PageHeader } from "@/components/PageHeader"
 import { Spinner } from "@/components/spinner"
 import { AccountForm } from "@/components/AccountForm"
+import { ChannelsCard } from "@/components/wifi/ChannelsCard"
+import { GuestOptions } from "@/components/wifi/GuestOptions"
 import { LedCard } from "@/components/wifi/LedCard"
+import { RadioCard } from "@/components/wifi/RadioCard"
+import { SecurityDialog, securityLabel } from "@/components/wifi/SecurityDialog"
 import { ScheduleCard } from "@/components/wifi/ScheduleCard"
 import { WifiQrDialog } from "@/components/wifi/WifiQrDialog"
 
@@ -62,7 +66,7 @@ function Secret({ value }: { value: string }) {
 }
 
 /** Opens a QR code that joins the network. */
-function QrButton({ ssid, password, hidden }: { ssid: string; password: string; hidden?: boolean }) {
+function QrButton({ ssid, password, hidden, security }: { ssid: string; password: string; hidden?: boolean; security?: string }) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   if (!ssid) return null
@@ -71,7 +75,7 @@ function QrButton({ ssid, password, hidden }: { ssid: string; password: string; 
       <button onClick={() => setOpen(true)} className="grid size-6 place-items-center rounded-md text-muted-foreground hover:text-foreground" aria-label={t("wifi.qr_show")} title={t("wifi.qr_show")}>
         <QrCode className="size-3.5" />
       </button>
-      {open && <WifiQrDialog open onOpenChange={setOpen} ssid={ssid} password={password} hidden={hidden} />}
+      {open && <WifiQrDialog open onOpenChange={setOpen} ssid={ssid} password={password} hidden={hidden} security={security} />}
     </>
   )
 }
@@ -136,7 +140,12 @@ function EditDialog({ net, current, open, onOpenChange }: { net: Net; current?: 
 function NetworkCard({ net, bands }: { net: Exclude<Net, "iot">; bands: WifiBand[] }) {
   const { t } = useI18n()
   const [editing, setEditing] = useState(false)
+  const [editingSecurity, setEditingSecurity] = useState(false)
   const { apply, pending } = useApply()
+  // Security mode and guest options come over the app channel; without it the card shows the basics.
+  const adv = useWifiAdvanced().data
+  const security = adv?.security[net] ?? null
+  const guestOptions = net === "guest" ? (adv?.guest ?? null) : null
   const withNet = bands.filter((b) => (net === "host" ? b.host : b.guest))
   const first = net === "host" ? withNet[0]?.host : withNet[0]?.guest
   if (!first) return null
@@ -169,21 +178,42 @@ function NetworkCard({ net, bands }: { net: Exclude<Net, "iot">; bands: WifiBand
           <span className="text-muted-foreground">{t("common.password")}</span>
           <span className="inline-flex items-center gap-1">
             <Secret value={first.password} />
-            <QrButton ssid={first.ssid} password={first.password} hidden={first.hidden} />
+            <QrButton ssid={first.ssid} password={first.password} hidden={first.hidden} security={security?.mode} />
           </span>
         </div>
+        {security && (
+          <div className="flex min-h-10 items-center justify-between gap-3 rounded-lg bg-muted/70 px-3 text-sm">
+            <span className="text-muted-foreground">{t("wadv.security")}</span>
+            <span className="inline-flex min-w-0 items-center gap-1">
+              <span className="truncate">{securityLabel(t, security.mode)}</span>
+              {security.modes.length > 0 && (
+                <button
+                  onClick={() => setEditingSecurity(true)}
+                  className="grid size-6 place-items-center rounded-md text-muted-foreground hover:text-foreground"
+                  aria-label={t("wadv.sec_change")}
+                  title={t("wadv.sec_change")}
+                >
+                  <ShieldCheck className="size-3.5" />
+                </button>
+              )}
+            </span>
+          </div>
+        )}
         {net === "guest" && (
-          <div className="flex items-center gap-3 rounded-lg border px-3 py-2.5">
-            <div className="min-w-0 flex-1">
-              <div className="text-sm font-medium">{t("wifi.guest_enable")}</div>
-              <div className="text-xs text-muted-foreground">{t("wifi.guest_hint")}</div>
+          <div className="divide-y rounded-lg border">
+            <div className="flex items-center gap-3 px-3 py-2.5">
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-medium">{t("wifi.guest_enable")}</div>
+                <div className="text-xs text-muted-foreground">{t("wifi.guest_hint")}</div>
+              </div>
+              <Switch
+                checked={anyOn}
+                disabled={pending}
+                aria-label={t("wifi.guest_enable")}
+                onCheckedChange={(v) => apply({ network: "guest", enable: v }, t(v ? "wifi.guest_on" : "wifi.guest_off")).catch(() => {})}
+              />
             </div>
-            <Switch
-              checked={anyOn}
-              disabled={pending}
-              aria-label={t("wifi.guest_enable")}
-              onCheckedChange={(v) => apply({ network: "guest", enable: v }, t(v ? "wifi.guest_on" : "wifi.guest_off")).catch(() => {})}
-            />
+            {guestOptions && <GuestOptions options={guestOptions} />}
           </div>
         )}
         {net === "host" && (
@@ -209,6 +239,7 @@ function NetworkCard({ net, bands }: { net: Exclude<Net, "iot">; bands: WifiBand
         )}
       </CardContent>
       {editing && <EditDialog net={net} current={first} open={editing} onOpenChange={setEditing} />}
+      {editingSecurity && security && <SecurityDialog network={net} security={security} open onOpenChange={setEditingSecurity} />}
     </Card>
   )
 }
@@ -299,12 +330,14 @@ function Advanced() {
         </Card>
       ) : q.error ? (
         <p className="text-sm text-critical-ink lg:col-span-2">{t("wadv.read_failed", { error: errorText(t, q.error) })}</p>
-      ) : !s?.schedule && !s?.led ? (
+      ) : !s?.schedule && !s?.led && !s?.fastRoaming && !s?.beamforming && !s?.channels?.bands.length ? (
         <p className="text-sm text-muted-foreground lg:col-span-2">{t("wadv.none")}</p>
       ) : (
         <>
           {s.schedule && <ScheduleCard schedule={s.schedule} />}
           {s.led && <LedCard led={s.led} />}
+          {(s.fastRoaming || s.beamforming) && <RadioCard fastRoaming={s.fastRoaming} beamforming={s.beamforming} />}
+          {!!s.channels?.bands.length && <ChannelsCard channels={s.channels} />}
         </>
       )}
     </>
