@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { ArrowUpRight, Sparkles, X } from "lucide-react"
-import { useSession } from "@/lib/api"
+import { useQuery } from "@tanstack/react-query"
+import { api } from "@/lib/api"
 import { UPDATE_URL } from "@/lib/links"
 import { useI18n } from "@/lib/i18n"
 
@@ -9,7 +10,8 @@ const KEY = "deco.update.dismissed"
 /** Shown when the server found a newer release on GitHub; hidden per version once dismissed. */
 export function UpdateBanner() {
   const { t } = useI18n()
-  const { data } = useSession()
+  // Same query as useSession, polled so a tab left open still learns about a new release.
+  const { data } = useQuery({ queryKey: ["session"], queryFn: api.session, staleTime: 30_000, refetchInterval: 10 * 60_000 })
   const [dismissed, setDismissed] = useState(() => localStorage.getItem(KEY))
   const update = data?.update
   if (!update || dismissed === update.version) return null

@@ -6,6 +6,8 @@ Format: one `## X.Y.Z - YYYY-MM-DD` heading per release, newest first, with one 
 
 ## Unreleased
 
+- The notice about a new version now shows up within minutes of the release, instead of up to six hours later.
+
 ## 0.4.0 - 2026-12-09
 
 - **Speed test.** Run the Deco's own speed test from the Internet page: download, upload, ping and jitter, with a chart of past results.

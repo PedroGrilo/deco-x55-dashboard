@@ -5,8 +5,10 @@ import type { UpdateInfo } from "../shared/types.ts"
 export const APP_VERSION: string = pkg.version
 
 const REPO = "PedroGrilo/tplink-deco-dashboard"
-const CHECK_EVERY = 6 * 3600_000
-const RETRY_AFTER = 30 * 60_000
+const CHECK_EVERY = 3600_000
+const RETRY_AFTER = 15 * 60_000
+/** When someone has the dashboard open, look again if the last check is older than this. */
+const FRESH_FOR = 10 * 60_000
 
 type Semver = [number, number, number]
 
@@ -28,24 +30,48 @@ export function newer(a: Semver, b: Semver): boolean {
 export class UpdateChecker {
   private latest: { version: string; url: string } | null = null
   private timer: NodeJS.Timeout | null = null
+  private enabled = false
+  private lastAttempt = 0
+  private inFlight: Promise<boolean> | null = null
+  private etag: string | null = null
+  private warned = false
 
   constructor(private readonly current = APP_VERSION) {}
 
   start() {
+    this.enabled = true
     const run = async () => {
-      const ok = await this.check().catch(() => false)
+      const ok = await this.check()
       this.timer = setTimeout(run, ok ? CHECK_EVERY : RETRY_AFTER)
       this.timer.unref()
     }
     void run()
   }
 
-  async check(): Promise<boolean> {
-    const res = await fetch(`https://api.github.com/repos/${REPO}/tags?per_page=100`, {
-      headers: { accept: "application/vnd.github+json", "user-agent": "tplink-deco-dashboard" },
-      signal: AbortSignal.timeout(10_000),
-    })
-    if (!res.ok) return false
+  /** One request at a time; never throws. */
+  check(): Promise<boolean> {
+    this.inFlight ??= this.fetchTags()
+      .catch((err: unknown) => {
+        if (!this.warned) console.warn(`Update check failed (will retry): ${err instanceof Error ? err.message : err}`)
+        this.warned = true
+        return false
+      })
+      .finally(() => {
+        this.inFlight = null
+      })
+    return this.inFlight
+  }
+
+  private async fetchTags(): Promise<boolean> {
+    this.lastAttempt = Date.now()
+    const headers: Record<string, string> = { accept: "application/vnd.github+json", "user-agent": "tplink-deco-dashboard" }
+    // A 304 does not count against GitHub's rate limit.
+    if (this.etag) headers["if-none-match"] = this.etag
+    const res = await fetch(`https://api.github.com/repos/${REPO}/tags?per_page=100`, { headers, signal: AbortSignal.timeout(10_000) })
+    if (res.status === 304) return true
+    if (!res.ok) throw new Error(`GitHub answered ${res.status}`)
+    this.etag = res.headers.get("etag")
+    this.warned = false
     const tags = (await res.json()) as { name?: unknown }[]
     let best: { tag: string; v: Semver } | null = null
     for (const t of Array.isArray(tags) ? tags : []) {
@@ -59,8 +85,9 @@ export class UpdateChecker {
     return true
   }
 
-  /** The newest release when it is newer than the running one. */
+  /** The newest release when it is newer than the running one. Looks again in the background when the last check is stale. */
   info(): UpdateInfo | undefined {
+    if (this.enabled && Date.now() - this.lastAttempt > FRESH_FOR) void this.check()
     const cur = parseSemver(this.current)
     const lat = this.latest && parseSemver(this.latest.version)
     if (!cur || !lat || !this.latest || !newer(lat, cur)) return undefined
