@@ -6,6 +6,11 @@ Format: one `## X.Y.Z - YYYY-MM-DD` heading per release, newest first, with one 
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-09
+
+- **Speed test.** Run the Deco's own speed test from the Internet page: download, upload, ping and jitter, with a chart of past results.
+- **QoS.** Choose which kind of traffic comes first (gaming, streaming, video calls…), set your Internet plan's speed, and give a device priority for 1, 2 or 4 hours or always.
+
 ## 0.3.0 - 2026-12-09
 
 - **Update notices.** The dashboard tells you when a newer version is out, with a link to what changed.
