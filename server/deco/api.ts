@@ -34,6 +34,10 @@ import type {
   WifiNetwork,
   WifiScheduleUpdate,
   WifiUpdate,
+  BandwidthUpdate,
+  QosMode,
+  QosSettings,
+  SpeedTestState,
 } from "../../shared/types.ts"
 import { dhcpProblem, inSubnet, lanProblem } from "../../shared/network.ts"
 import { timezoneOffset } from "../../shared/timezones.ts"
@@ -54,6 +58,7 @@ import {
   type RawNetwork,
 } from "./network.ts"
 import { Op, TmpChannel, type TmpClient } from "./tmp.ts"
+import { SPEEDTEST_START_PARAMS, SPEEDTEST_TIMEOUT_MS, bandwidthParams, mapBandwidth, mapQosMode, mapSpeedTest, priorityParams, qosModeParams, speedTestPhase } from "./qos.ts"
 import { EMPTY_WIFI_ADVANCED, channelParams, guestParams, ledParams, mapWifiAdvanced, securityParams, wifiParams, wifiScheduleParams, type RawWifiAdvanced } from "./wifi.ts"
 
 export { sleep, type DecoApi }
@@ -139,6 +144,7 @@ function mapClient(c: Raw, nodeMac?: string): Client {
     upSpeed: num(c.up_speed),
     downSpeed: num(c.down_speed),
     nodeMac,
+    ...(c.enable_priority === true ? { priority: typeof c.remain_time === "number" && c.remain_time !== 0 ? c.remain_time : -1 } : {}),
   }
 }
 
@@ -910,6 +916,65 @@ export class RealDecoApi implements DecoApi {
     await this.netChange(async (c) => {
       await c.call(Op.WIRELESS_SET, guestParams(await this.need(c, Op.WIRELESS_GET), u))
     })
+  }
+
+  // ---- Speed test and QoS (TMP; requests built like the Deco app's screens, see qos.ts) ----
+
+  /**
+   * A test this dashboard started: the router can still say "idle" for a few seconds before it
+   * begins, so (like the app) it counts as running until a new result shows up or 90 s pass.
+   */
+  private speedStart?: { at: number; prevAt: number | null }
+
+  async speedTest(): Promise<Omit<SpeedTestState, "history">> {
+    const account = this.tmp.account
+    if (!account) return { status: "needs_account", running: null, latest: null }
+    const r = await this.tmp.run((c) => this.need(c, Op.SPEEDTEST_INFO_GET))
+    const latest = mapSpeedTest(r)
+    let running: SpeedTestState["running"] = speedTestPhase(r)
+    const s = this.speedStart
+    if (s) {
+      const finished = !running && (latest?.at ?? null) !== s.prevAt
+      if (finished || Date.now() - s.at > SPEEDTEST_TIMEOUT_MS) this.speedStart = undefined
+      else running ??= "start"
+    }
+    return { status: "ready", account, running, latest }
+  }
+
+  /** Starts a test on the router; follow it with speedTest() (the app polls every 3 s). */
+  async startSpeedTest() {
+    await this.tmp.run(async (c) => {
+      const cur = await this.need(c, Op.SPEEDTEST_INFO_GET)
+      if (speedTestPhase(cur)) return
+      await c.call(Op.SPEEDTEST_START, SPEEDTEST_START_PARAMS)
+      this.speedStart = { at: Date.now(), prevAt: mapSpeedTest(cur)?.at ?? null }
+    })
+  }
+
+  async qos(): Promise<QosSettings> {
+    const account = this.tmp.account
+    if (!account) return { status: "needs_account", mode: null, bandwidth: null }
+    const [mode, bandwidth] = await this.tmp.run(async (c) => [await this.get(c, Op.QOS_MODE_GET), await this.get(c, Op.BANDWIDTH_GET)])
+    return { status: "ready", account, mode: mapQosMode(mode), bandwidth: mapBandwidth(bandwidth) }
+  }
+
+  async setQosMode(mode: QosMode) {
+    await this.netChange(async (c) => {
+      await this.need(c, Op.QOS_MODE_GET)
+      await c.call(Op.QOS_MODE_SET, qosModeParams(mode))
+    })
+  }
+
+  async setBandwidth(u: BandwidthUpdate) {
+    await this.netChange(async (c) => {
+      await c.call(Op.BANDWIDTH_SET, bandwidthParams(await this.need(c, Op.BANDWIDTH_GET), u))
+    })
+  }
+
+  async setPriority(mac: string, duration: number) {
+    const res = await this.optional(this.read<Raw>("admin/client?form=client_list", { device_mac: "default" }))
+    const cur = ((res?.client_list ?? []) as Raw[]).find((x) => normMac(x.mac) === normMac(mac))
+    await this.netChange((c) => c.call(Op.CLIENT_LIST_SET, priorityParams(cur?.mac ?? normMac(mac), cur?.space_id, duration)))
   }
 
   raw(path: string, payload: unknown) {

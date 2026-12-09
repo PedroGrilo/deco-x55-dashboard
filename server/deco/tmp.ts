@@ -96,6 +96,14 @@ export const Op = {
   BEAMFORMING_SET: 16924,
   CHANNEL_GET: 17136,
   CHANNEL_SET: 17137,
+  // --- speed test and QoS (bodies as the app's beans; see server/deco/qos.ts) ---
+  SPEEDTEST_INFO_GET: 16400,
+  SPEEDTEST_START: 16401,
+  CLIENT_LIST_SET: 16403,
+  QOS_MODE_GET: 16438,
+  QOS_MODE_SET: 16439,
+  BANDWIDTH_GET: 16921,
+  BANDWIDTH_SET: 16922,
 } as const
 
 export interface LocalCredential {

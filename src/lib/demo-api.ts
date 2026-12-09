@@ -8,6 +8,7 @@ import { DemoDecoApi } from "../../server/deco/demo.ts"
 import { DecoError } from "../../server/deco/common.ts"
 import { parseDdnsUpdate, parseDhcpUpdate, parseDmzUpdate, parseIpv6Update, parseLanUpdate, parseMode, parseVlanUpdate, parseWanUpdate } from "../../shared/network.ts"
 import { parseAccountEmail, parsePortForward } from "../../shared/portforward.ts"
+import { parseBandwidthUpdate, parsePriorityUpdate, parseQosMode } from "../../shared/qos.ts"
 import { parseChannelUpdate, parseEnable, parseGuestUpdate, parseLedUpdate, parseSecurityUpdate, parseWifiScheduleUpdate } from "../../shared/wifi.ts"
 import { RouterMemory, emptyRouter, parseLabel, type MemoryFile, type RouterData } from "../../server/memory.ts"
 import { Tracker } from "../../server/events.ts"
@@ -186,6 +187,24 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
       return (await apply(value)) ?? { ok: true }
     },
   ]),
+  ["GET", /^speedtest$/, async () => memory.speedTests(await router.speedTest())],
+  ["POST", /^speedtest$/, async () => {
+    await router.startSpeedTest()
+    return { ok: true }
+  }],
+  ["GET", /^qos$/, () => router.qos()],
+  ["PUT", /^qos\/mode$/, async (_, b) => {
+    await router.setQosMode(parseQosMode(b) ?? fail(400, "bad_request", "Invalid QoS mode"))
+    return { ok: true }
+  }],
+  ["PUT", /^qos\/bandwidth$/, async (_, b) => {
+    await router.setBandwidth(parseBandwidthUpdate(b) ?? fail(400, "bad_request", "Invalid bandwidth"))
+    return { ok: true }
+  }],
+  ["PUT", /^clients\/([^/]+)\/priority$/, async ([m], b) => {
+    await router.setPriority(mac(m), (parsePriorityUpdate(b) ?? fail(400, "bad_request", "Invalid priority")).duration)
+    return { ok: true }
+  }],
   ["POST", /^port-forwarding$/, async (_, b) => {
     await router.addPortForward(parsePortForward(b, lanIpOrNull) ?? fail(400, "bad_request", "Invalid port forwarding rule"))
     return { ok: true }

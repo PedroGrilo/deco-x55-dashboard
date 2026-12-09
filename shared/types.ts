@@ -53,6 +53,8 @@ export interface Client {
   note?: string
   /** when an offline client the dashboard remembers was last online (ms since epoch) */
   lastSeen?: number
+  /** QoS high priority: seconds left, -1 = always; absent when the client has no priority */
+  priority?: number
 }
 
 export interface WanInfo {
@@ -587,4 +589,61 @@ export interface WifiAdvancedSettings {
   channels: ChannelSettings | null
   security: { host: WifiSecurity | null; guest: WifiSecurity | null }
   guest: GuestOptions | null
+}
+
+// ---- Speed test and QoS (over the router's local app channel) ----
+
+export interface SpeedTestResult {
+  /** when the router finished the test (ms since epoch) */
+  at: number
+  /** Mbps */
+  down: number
+  up: number
+  /** ms, when the router measured them */
+  ping: number | null
+  jitter: number | null
+}
+
+export interface SpeedTestState {
+  /** like the network settings: "needs_account" until the dashboard knows the TP-Link account e-mail */
+  status: "ready" | "needs_account"
+  account?: string
+  /** what the router is doing right now ("start": asked to test, not measuring yet); null when idle */
+  running: "start" | "down" | "up" | null
+  /** the router's last result (null when it never ran a test) */
+  latest: SpeedTestResult | null
+  /** results the dashboard has seen, oldest first */
+  history: SpeedTestResult[]
+}
+
+/** QoS modes as the Deco app names them; which ones a Deco offers depends on its firmware. */
+export type QosMode = "fair" | "game" | "media" | "surf" | "chat" | "streaming_media" | "online_conference" | "social" | "custom"
+
+export interface QosBandwidth {
+  enable: boolean
+  /** Mbps the Internet plan gives */
+  up: number
+  down: number
+  /** highest values the router accepts, Mbps */
+  upMax: number
+  downMax: number
+}
+
+export interface QosSettings {
+  status: "ready" | "needs_account"
+  account?: string
+  /** null when the router did not answer (not offered by this model or in AP mode) */
+  mode: { mode: QosMode | string; modes: QosMode[] } | null
+  bandwidth: QosBandwidth | null
+}
+
+export interface BandwidthUpdate {
+  enable: boolean
+  up?: number
+  down?: number
+}
+
+export interface PriorityUpdate {
+  /** seconds of high priority, -1 = always, 0 = off */
+  duration: number
 }

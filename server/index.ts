@@ -10,6 +10,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie"
 import { secureHeaders } from "hono/secure-headers"
 import { parseDdnsUpdate, parseDhcpUpdate, parseDmzUpdate, parseIpv6Update, parseLanUpdate, parseMode, parseVlanUpdate, parseWanUpdate } from "../shared/network.ts"
 import { parseAccountEmail, parsePortForward } from "../shared/portforward.ts"
+import { parseBandwidthUpdate, parsePriorityUpdate, parseQosMode } from "../shared/qos.ts"
 import { parseChannelUpdate, parseEnable, parseGuestUpdate, parseLedUpdate, parseSecurityUpdate, parseWifiScheduleUpdate } from "../shared/wifi.ts"
 import type { SessionInfo } from "../shared/types.ts"
 import { RealDecoApi, type DecoApi } from "./deco/api.ts"
@@ -447,6 +448,42 @@ for (const [part, parse, apply] of wifiRoutes) {
     return c.json((await apply(current(c)!.api, value)) ?? { ok: true })
   })
 }
+
+// ---- Speed test and QoS (over the router's local app channel) -----------------
+
+app.get("/api/speedtest", async (c) => {
+  const e = current(c)!
+  return c.json(e.memory.speedTests(await e.api.speedTest()))
+})
+
+app.post("/api/speedtest", async (c) => {
+  await current(c)!.api.startSpeedTest()
+  return c.json({ ok: true })
+})
+
+app.get("/api/qos", async (c) => c.json(await current(c)!.api.qos()))
+
+app.put("/api/qos/mode", async (c) => {
+  const mode = parseQosMode(await jsonBody(c))
+  if (!mode) return fail(c, 400, "bad_request", "Invalid QoS mode")
+  await current(c)!.api.setQosMode(mode)
+  return c.json({ ok: true })
+})
+
+app.put("/api/qos/bandwidth", async (c) => {
+  const u = parseBandwidthUpdate(await jsonBody(c))
+  if (!u) return fail(c, 400, "bad_request", "Invalid bandwidth")
+  await current(c)!.api.setBandwidth(u)
+  return c.json({ ok: true })
+})
+
+app.put("/api/clients/:mac/priority", async (c) => {
+  const mac = parseMac(c.req.param("mac"))
+  const u = parsePriorityUpdate(await jsonBody(c))
+  if (!mac || !u) return fail(c, 400, "bad_request", "Invalid priority")
+  await current(c)!.api.setPriority(mac, u.duration)
+  return c.json({ ok: true })
+})
 
 // ---- Dashboard-side labels (names and notes the router does not keep) ----
 

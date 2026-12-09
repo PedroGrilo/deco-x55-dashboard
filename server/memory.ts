@@ -1,4 +1,4 @@
-import type { Client, LabelUpdate, Overview } from "../shared/types.ts"
+import type { Client, LabelUpdate, Overview, SpeedTestResult, SpeedTestState } from "../shared/types.ts"
 
 // No Node imports: the static demo build runs this in the browser.
 
@@ -29,7 +29,11 @@ export interface RouterData {
   known: Record<string, Known>
   /** e-mail of the TP-Link account that owns the router (its local app channel logs in with it) */
   account?: string
+  /** speed test results the dashboard has seen (the router only keeps its last one here) */
+  speedTests?: SpeedTestResult[]
 }
+
+const MAX_SPEED_TESTS = 100
 
 export const emptyRouter = (): RouterData => ({ clients: {}, nodes: {}, known: {} })
 
@@ -194,6 +198,17 @@ export class RouterMemory {
     if (email) this.r.account = email
     else delete this.r.account
     this.file.changed()
+  }
+
+  /** Adds the router's latest result to the history (once) and returns the state with it. */
+  speedTests(s: Omit<SpeedTestState, "history">): SpeedTestState {
+    const r = this.r
+    const list = r.speedTests ?? []
+    if (s.latest && !list.some((x) => x.at === s.latest!.at)) {
+      r.speedTests = [...list, s.latest].sort((a, b) => a.at - b.at).slice(-MAX_SPEED_TESTS)
+      this.file.changed()
+    }
+    return { ...s, history: [...(r.speedTests ?? [])] }
   }
 
   /** Forgets offline clients (name and note included). Online ones are skipped: they would come straight back. */

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react"
 import { Activity, Globe, Network, Pencil, Server, Waypoints } from "lucide-react"
-import { useOverview } from "@/lib/api"
+import { useOverview, useQos } from "@/lib/api"
 import { dialTypeLabel, formatMs } from "@/lib/format"
 import { errorText, useI18n } from "@/lib/i18n"
 import { Badge } from "@/components/ui/badge"
@@ -11,6 +11,8 @@ import { AccountForm } from "@/components/AccountForm"
 import { LatencyChart } from "@/components/LatencyChart"
 import { PageHeader } from "@/components/PageHeader"
 import { PortForwarding } from "@/components/PortForwarding"
+import { SpeedTestButton, SpeedTestPanel } from "@/components/SpeedTest"
+import { QosCard } from "@/components/network/QosCard"
 import { StatusDot } from "@/components/StatusDot"
 import { DdnsCard } from "@/components/network/DdnsCard"
 import { DnsDialog } from "@/components/network/DnsDialog"
@@ -38,6 +40,7 @@ function Heading({ children }: { children: ReactNode }) {
 export default function InternetPage() {
   const { data, isPending } = useOverview()
   const net = useNetworkSettings()
+  const qos = useQos()
   const { t } = useI18n()
   const v6Label = useV6Label()
   const [editing, setEditing] = useState<Editing>(null)
@@ -63,7 +66,9 @@ export default function InternetPage() {
       ) : (
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
           {data?.latency && (
-            <Section icon={Activity} title={t("internet.quality")} className="lg:col-span-2">
+            <Section icon={Activity} title={t("internet.quality")} className="lg:col-span-2" extra={!ap && <SpeedTestButton />}>
+              {!ap && <SpeedTestPanel />}
+              <h3 className="mb-3 text-sm font-medium">{t("internet.latency")}</h3>
               <div className="mb-4 grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
                 {probes.map((p) => (
                   <div key={p.host}>
@@ -183,6 +188,10 @@ export default function InternetPage() {
                 )}
               </div>
             </Section>
+          )}
+
+          {!ap && qos.data?.status === "ready" && (qos.data.mode || qos.data.bandwidth) && (
+            <QosCard qos={qos.data} clients={clients} className="lg:col-span-2" />
           )}
 
           {/* In access point mode the main router does NAT: nothing here applies to the Deco. */}

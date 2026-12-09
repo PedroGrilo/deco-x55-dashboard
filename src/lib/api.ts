@@ -28,6 +28,10 @@ import type {
   WifiAdvancedSettings,
   WifiScheduleUpdate,
   WifiUpdate,
+  BandwidthUpdate,
+  QosMode,
+  QosSettings,
+  SpeedTestState,
 } from "../../shared/types"
 
 export class ApiError extends Error {
@@ -119,6 +123,14 @@ export const api = {
   setChannel: (u: ChannelUpdate) => http<ChannelChange>("/api/wifi/channel", { method: "PUT", json: u }),
   setSecurity: (u: SecurityUpdate) => http("/api/wifi/security", { method: "PUT", json: u }),
   setGuest: (u: GuestUpdate) => http("/api/wifi/guest", { method: "PUT", json: u }),
+  speedTest: () => http<SpeedTestState>("/api/speedtest"),
+  startSpeedTest: () => http("/api/speedtest", { method: "POST" }),
+  qos: () => http<QosSettings>("/api/qos"),
+  setQosMode: (mode: QosMode) => http("/api/qos/mode", { method: "PUT", json: { mode } }),
+  setBandwidth: (u: BandwidthUpdate) => http("/api/qos/bandwidth", { method: "PUT", json: u }),
+  /** seconds of high priority, -1 = always, 0 = off */
+  setPriority: ({ mac, duration }: { mac: string; duration: number }) =>
+    http(`/api/clients/${encodeURIComponent(mac)}/priority`, { method: "PUT", json: { duration } }),
 }
 
 // ---- Rolling history of totals, kept for the whole browser session --------
@@ -282,6 +294,33 @@ export function useWifiAdvanced() {
   return useQuery({
     queryKey: ["wifi-advanced"],
     queryFn: api.wifiAdvanced,
+    staleTime: 60_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchInterval: () => (Date.now() < settleUntil ? 3000 : false),
+  })
+}
+
+/**
+ * The router's speed test. Read once over the local app channel (never retried on its own), then
+ * every three seconds while a test runs, like the Deco app.
+ */
+export function useSpeedTest() {
+  return useQuery({
+    queryKey: ["speedtest"],
+    queryFn: api.speedTest,
+    staleTime: 60_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchInterval: (q) => (q.state.data?.running ? 3000 : false),
+  })
+}
+
+/** QoS mode and Internet plan bandwidth: one read over the local app channel, never retried on its own. */
+export function useQos() {
+  return useQuery({
+    queryKey: ["qos"],
+    queryFn: api.qos,
     staleTime: 60_000,
     retry: false,
     refetchOnWindowFocus: false,

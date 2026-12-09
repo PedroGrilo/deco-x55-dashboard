@@ -39,11 +39,18 @@ import type {
   WifiScheduleSettings,
   WifiScheduleUpdate,
   WifiUpdate,
+  BandwidthUpdate,
+  QosBandwidth,
+  QosMode,
+  QosSettings,
+  SpeedTestResult,
+  SpeedTestState,
 } from "../../shared/types.ts"
 import { dhcpProblem, hostRange, inSubnet, intToIp, ipToInt, lanProblem, subnetOf } from "../../shared/network.ts"
 import { timezoneOffset } from "../../shared/timezones.ts"
 import { DecoError, sleep, type DecoApi } from "./common.ts"
 import { isOpenMode } from "../../shared/wifi.ts"
+import { QOS_MODES_V2 } from "../../shared/qos.ts"
 
 /** Fake router used when logging in with host "demo" — handy to try the UI. */
 export class DemoDecoApi implements DecoApi {
@@ -137,7 +144,7 @@ export class DemoDecoApi implements DecoApi {
       fetchedAt: Date.now(),
       nodes: structuredClone(this.nodes),
       // Like the real router: only clients that are online right now (the dashboard remembers the rest).
-      clients: structuredClone(this.clients.filter((c) => c.online && !this.blockList.some((b) => b.mac === c.mac))),
+      clients: structuredClone(this.clients.filter((c) => c.online && !this.blockList.some((b) => b.mac === c.mac))).map((c) => this.withPriority(c)),
       wan: this.mode.mode === "AP" ? null : {
         connected: true, dialType: this.wan.dialType, ip: this.wan.ip, mask: this.wan.mask, gateway: this.wan.gateway,
         dns1: this.wan.autoDns ? "1.1.1.1" : this.wan.dns1, dns2: this.wan.autoDns ? "8.8.8.8" : this.wan.dns2,
@@ -587,6 +594,69 @@ export class DemoDecoApi implements DecoApi {
 
   async setLed(u: LedUpdate) {
     this.led = u.mode === "night" ? { ...this.led, mode: "night", start: u.start!, end: u.end! } : { ...this.led, mode: u.mode }
+  }
+
+  // ---- Speed test and QoS ----
+
+  /** A test lasts about 20 s: a short start, then download, then upload. */
+  private speedStarted = 0
+  private lastSpeed: SpeedTestResult | null = { at: Date.now() - 3 * 3600_000, down: 912.4, up: 98.7, ping: 6, jitter: 1.2 }
+  private qosMode: QosMode = "fair"
+  private bandwidth: QosBandwidth = { enable: false, up: 100, down: 1000, upMax: 10_000, downMax: 10_000 }
+  /** MAC -> when the priority ends (ms), -1 = always */
+  private priorities = new Map<string, number>([["A4-83-E7-13-3D-63", -1]])
+
+  private withPriority(c: Client): Client {
+    const until = this.priorities.get(c.mac)
+    if (until === undefined) return c
+    if (until !== -1 && until <= Date.now()) {
+      this.priorities.delete(c.mac)
+      return c
+    }
+    return { ...c, priority: until === -1 ? -1 : Math.round((until - Date.now()) / 1000) }
+  }
+
+  async speedTest(): Promise<Omit<SpeedTestState, "history">> {
+    await this.login()
+    if (!this.account) return { status: "needs_account", running: null, latest: null }
+    const elapsed = Date.now() - this.speedStarted
+    if (this.speedStarted && elapsed >= 20_000) {
+      this.speedStarted = 0
+      this.lastSpeed = {
+        at: Date.now(),
+        down: Math.round((850 + Math.random() * 90) * 10) / 10,
+        up: Math.round((90 + Math.random() * 12) * 10) / 10,
+        ping: Math.round(5 + Math.random() * 4),
+        jitter: Math.round(Math.random() * 30) / 10,
+      }
+    }
+    // Like the X55, it says "idle" for a moment before it starts measuring.
+    const running = !this.speedStarted ? null : elapsed < 3_000 ? "start" : elapsed < 12_000 ? "down" : "up"
+    return { status: "ready", account: this.account, running, latest: structuredClone(this.lastSpeed) }
+  }
+
+  async startSpeedTest() {
+    if (!this.speedStarted) this.speedStarted = Date.now()
+  }
+
+  async qos(): Promise<QosSettings> {
+    await this.login()
+    if (!this.account) return { status: "needs_account", mode: null, bandwidth: null }
+    return { status: "ready", account: this.account, mode: { mode: this.qosMode, modes: QOS_MODES_V2 }, bandwidth: { ...this.bandwidth } }
+  }
+
+  async setQosMode(mode: QosMode) {
+    this.qosMode = mode
+  }
+
+  async setBandwidth(u: BandwidthUpdate) {
+    this.bandwidth = u.enable ? { ...this.bandwidth, enable: true, up: u.up!, down: u.down! } : { ...this.bandwidth, enable: false }
+  }
+
+  async setPriority(mac: string, duration: number) {
+    if (!this.clients.some((c) => c.mac === mac && c.online)) throw new DecoError("client_offline", "This client is not connected right now", 409)
+    if (duration === 0) this.priorities.delete(mac)
+    else this.priorities.set(mac, duration === -1 ? -1 : Date.now() + duration * 1000)
   }
 
   async raw(path: string, payload: unknown) {

@@ -24,6 +24,10 @@ import type {
   WifiAdvancedSettings,
   WifiScheduleUpdate,
   WifiUpdate,
+  BandwidthUpdate,
+  QosMode,
+  QosSettings,
+  SpeedTestState,
 } from "../../shared/types.ts"
 
 // Shared by the real router, the demo router and the static (browser-only) demo build: no Node imports here.
@@ -94,6 +98,15 @@ export interface DecoApi {
   setChannel(u: ChannelUpdate): Promise<ChannelChange>
   setSecurity(u: SecurityUpdate): Promise<void>
   setGuest(u: GuestUpdate): Promise<void>
+  /** the router's speed test: what it is doing and its last result (the dashboard keeps the history) */
+  speedTest(): Promise<Omit<SpeedTestState, "history">>
+  startSpeedTest(): Promise<void>
+  /** QoS mode and the Internet plan's bandwidth */
+  qos(): Promise<QosSettings>
+  setQosMode(mode: QosMode): Promise<void>
+  setBandwidth(u: BandwidthUpdate): Promise<void>
+  /** high priority for one client: seconds, -1 = always, 0 = off */
+  setPriority(mac: string, duration: number): Promise<void>
   raw(path: string, payload: unknown): Promise<unknown>
   logout(): Promise<void>
 }
