@@ -34,6 +34,9 @@ import type {
   SpeedTestState,
   ParentalInput,
   ParentalState,
+  AutoUpdateUpdate,
+  MaintenanceSettings,
+  RebootScheduleUpdate,
 } from "../../shared/types"
 
 export class ApiError extends Error {
@@ -138,6 +141,9 @@ export const api = {
   /** seconds of high priority, -1 = always, 0 = off */
   setPriority: ({ mac, duration }: { mac: string; duration: number }) =>
     http(`/api/clients/${encodeURIComponent(mac)}/priority`, { method: "PUT", json: { duration } }),
+  maintenance: () => http<MaintenanceSettings>("/api/maintenance"),
+  setRebootSchedule: (u: RebootScheduleUpdate) => http("/api/maintenance/reboot", { method: "PUT", json: u }),
+  setAutoUpdate: (u: AutoUpdateUpdate) => http("/api/maintenance/auto-update", { method: "PUT", json: u }),
 }
 
 // ---- Rolling history of totals, kept for the whole browser session --------
@@ -328,6 +334,18 @@ export function useQos() {
   return useQuery({
     queryKey: ["qos"],
     queryFn: api.qos,
+    staleTime: 60_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchInterval: () => (Date.now() < settleUntil ? 3000 : false),
+  })
+}
+
+/** Reboot schedule and automatic updates: one read over the local app channel, never retried on its own. */
+export function useMaintenance() {
+  return useQuery({
+    queryKey: ["maintenance"],
+    queryFn: api.maintenance,
     staleTime: 60_000,
     retry: false,
     refetchOnWindowFocus: false,

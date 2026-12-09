@@ -40,6 +40,9 @@ import type {
   SpeedTestState,
   ParentalInput,
   ParentalState,
+  AutoUpdateUpdate,
+  MaintenanceSettings,
+  RebootScheduleUpdate,
 } from "../../shared/types.ts"
 import { dhcpProblem, inSubnet, lanProblem } from "../../shared/network.ts"
 import { timezoneOffset } from "../../shared/timezones.ts"
@@ -62,6 +65,7 @@ import {
 import { Op, TmpChannel, type TmpClient } from "./tmp.ts"
 import { SPEEDTEST_START_PARAMS, SPEEDTEST_TIMEOUT_MS, bandwidthParams, mapBandwidth, mapQosMode, mapSpeedTest, priorityParams, qosModeParams, speedTestPhase } from "./qos.ts"
 import { addParams, mapParental, modifyParams, pauseParams, removeParams } from "./parental.ts"
+import { autoUpdateParams, mapAutoUpdate, mapRebootSchedule, rebootScheduleParams } from "./maintenance.ts"
 import { EMPTY_WIFI_ADVANCED, channelParams, guestParams, ledParams, mapWifiAdvanced, securityParams, wifiParams, wifiScheduleParams, type RawWifiAdvanced } from "./wifi.ts"
 
 export { sleep, type DecoApi }
@@ -1026,6 +1030,29 @@ export class RealDecoApi implements DecoApi {
 
   async removeProfile(id: string) {
     await this.netChange((c) => c.call(Op.PARENTAL_OWNER_LIST_REMOVE, removeParams(id)))
+  }
+
+  // ---- Scheduled maintenance (TMP; requests built like the Deco app's screens, see maintenance.ts) ----
+
+  async maintenance(): Promise<MaintenanceSettings> {
+    const account = this.tmp.account
+    if (!account) return { status: "needs_account", reboot: null, autoUpdate: null }
+    const [reboot, auto] = await this.tmp.run(async (c) => [await this.get(c, Op.REBOOT_SCHEDULE_GET), await this.get(c, Op.FW_AUTO_UPDATE_GET)])
+    return { status: "ready", account, reboot: mapRebootSchedule(reboot), autoUpdate: mapAutoUpdate(auto) }
+  }
+
+  async setRebootSchedule(u: RebootScheduleUpdate) {
+    await this.netChange(async (c) => {
+      await this.need(c, Op.REBOOT_SCHEDULE_GET)
+      await c.call(Op.REBOOT_SCHEDULE_SET, rebootScheduleParams(u))
+    })
+  }
+
+  async setAutoUpdate(u: AutoUpdateUpdate) {
+    await this.netChange(async (c) => {
+      await this.need(c, Op.FW_AUTO_UPDATE_GET)
+      await c.call(Op.FW_AUTO_UPDATE_SET, autoUpdateParams(u))
+    })
   }
 
   raw(path: string, payload: unknown) {

@@ -109,6 +109,11 @@ export const Op = {
   PARENTAL_OWNER_ADD: 17009,
   PARENTAL_OWNER_LIST_REMOVE: 17010,
   PARENTAL_OWNER_MODIFY: 17011,
+  // --- scheduled maintenance (bodies as the app's beans; see server/deco/maintenance.ts) ---
+  FW_AUTO_UPDATE_GET: 17022,
+  FW_AUTO_UPDATE_SET: 17023,
+  REBOOT_SCHEDULE_GET: 17120,
+  REBOOT_SCHEDULE_SET: 17121,
 } as const
 
 export interface LocalCredential {

@@ -48,7 +48,13 @@ import type {
   ParentalInput,
   ParentalProfile,
   ParentalState,
+  AutoUpdateSettings,
+  AutoUpdateUpdate,
+  MaintenanceSettings,
+  RebootSchedule,
+  RebootScheduleUpdate,
 } from "../../shared/types.ts"
+import { autoUpdateEnd } from "../../shared/maintenance.ts"
 import { dhcpProblem, hostRange, inSubnet, intToIp, ipToInt, lanProblem, subnetOf } from "../../shared/network.ts"
 import { timezoneOffset } from "../../shared/timezones.ts"
 import { DecoError, sleep, type DecoApi } from "./common.ts"
@@ -727,6 +733,25 @@ export class DemoDecoApi implements DecoApi {
 
   async removeProfile(id: string) {
     this.profiles = this.profiles.filter((p) => p.id !== id)
+  }
+
+  // ---- Scheduled maintenance ----
+
+  private rebootSchedule: RebootSchedule = { enable: true, repeat: "weekly", day: 0, time: 4 * 60 }
+  private autoUpdate: AutoUpdateSettings = { enable: false, start: 180, end: 300 }
+
+  async maintenance(): Promise<MaintenanceSettings> {
+    await this.login()
+    if (!this.account) return { status: "needs_account", reboot: null, autoUpdate: null }
+    return { status: "ready", account: this.account, reboot: { ...this.rebootSchedule }, autoUpdate: { ...this.autoUpdate } }
+  }
+
+  async setRebootSchedule(u: RebootScheduleUpdate) {
+    this.rebootSchedule = { ...u }
+  }
+
+  async setAutoUpdate(u: AutoUpdateUpdate) {
+    this.autoUpdate = { enable: u.enable, start: u.start, end: autoUpdateEnd(u.start) }
   }
 
   async raw(path: string, payload: unknown) {

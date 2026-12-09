@@ -697,3 +697,46 @@ export interface ParentalInput {
   bedtime: ParentalBedtime | null
   websites: string[]
 }
+
+// ---- Scheduled maintenance (reboot schedule and automatic firmware updates, on the Deco itself) ----
+
+/** "monthly" is only ever read: newer app versions can set it, the dashboard offers daily and weekly. */
+export type RebootRepeat = "daily" | "weekly" | "monthly"
+
+/** The Deco reboots the whole network on its own, at the router's local time. */
+export interface RebootSchedule {
+  enable: boolean
+  repeat: RebootRepeat
+  /** 0 = Monday … 6 = Sunday (weekly); the day of the month (monthly) */
+  day: number
+  /** minutes since midnight */
+  time: number
+}
+
+export interface RebootScheduleUpdate {
+  enable: boolean
+  repeat: "daily" | "weekly"
+  day: number
+  time: number
+}
+
+/** The Decos install new firmware on their own inside this window (router's local time, minutes since midnight). */
+export interface AutoUpdateSettings {
+  enable: boolean
+  start: number
+  end: number
+}
+
+export interface AutoUpdateUpdate {
+  enable: boolean
+  /** the window starts on the hour and lasts two hours, like in the Deco app */
+  start: number
+}
+
+export interface MaintenanceSettings {
+  status: "ready" | "needs_account"
+  account?: string
+  /** null when the router did not answer (not offered by this model) */
+  reboot: RebootSchedule | null
+  autoUpdate: AutoUpdateSettings | null
+}

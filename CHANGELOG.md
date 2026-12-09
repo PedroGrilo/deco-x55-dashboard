@@ -6,6 +6,8 @@ Format: one `## X.Y.Z - YYYY-MM-DD` heading per release, newest first, with one 
 
 ## Unreleased
 
+- **Scheduled maintenance.** On the System page, have the Deco reboot the network every day or once a week at a set time, and install new firmware on its own in a night-time window. Both run on the Deco itself, even when the dashboard is off.
+
 ## 0.5.0 - 2026-12-09
 
 - **Parental controls.** A new page for the Deco's profiles: group someone's devices, pause their internet, set a daily time limit for weekdays and weekends, a bedtime and blocked websites.

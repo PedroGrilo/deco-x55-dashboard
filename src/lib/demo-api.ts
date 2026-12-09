@@ -10,6 +10,7 @@ import { parseDdnsUpdate, parseDhcpUpdate, parseDmzUpdate, parseIpv6Update, pars
 import { parseAccountEmail, parsePortForward } from "../../shared/portforward.ts"
 import { parseParentalInput, parsePause } from "../../shared/parental.ts"
 import { parseBandwidthUpdate, parsePriorityUpdate, parseQosMode } from "../../shared/qos.ts"
+import { parseAutoUpdateUpdate, parseRebootScheduleUpdate } from "../../shared/maintenance.ts"
 import { parseChannelUpdate, parseEnable, parseGuestUpdate, parseLedUpdate, parseSecurityUpdate, parseWifiScheduleUpdate } from "../../shared/wifi.ts"
 import { RouterMemory, emptyRouter, parseLabel, type MemoryFile, type RouterData } from "../../server/memory.ts"
 import { Tracker } from "../../server/events.ts"
@@ -191,6 +192,15 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
   ["GET", /^speedtest$/, async () => memory.speedTests(await router.speedTest())],
   ["POST", /^speedtest$/, async () => {
     await router.startSpeedTest()
+    return { ok: true }
+  }],
+  ["GET", /^maintenance$/, () => router.maintenance()],
+  ["PUT", /^maintenance\/reboot$/, async (_, b) => {
+    await router.setRebootSchedule(parseRebootScheduleUpdate(b) ?? fail(400, "bad_request", "Invalid reboot schedule"))
+    return { ok: true }
+  }],
+  ["PUT", /^maintenance\/auto-update$/, async (_, b) => {
+    await router.setAutoUpdate(parseAutoUpdateUpdate(b) ?? fail(400, "bad_request", "Invalid update window"))
     return { ok: true }
   }],
   ["GET", /^parental$/, () => router.parental()],

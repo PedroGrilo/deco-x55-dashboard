@@ -17,6 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { PageHeader } from "@/components/PageHeader"
 import { Spinner } from "@/components/spinner"
 import { ModeCard } from "@/components/network/ModeCard"
+import { MaintenanceCard } from "@/components/MaintenanceCard"
 import { RebootButton } from "./Devices"
 
 // Read-only forms used by the Deco's own local web UI.
@@ -337,6 +338,7 @@ export default function SystemPage() {
               <RebootButton all label={t("reboot.network")} />
             </CardContent>
           </Card>
+          <MaintenanceCard />
         </div>
       </div>
       {session.data?.rawConsole !== false && <ApiConsole />}

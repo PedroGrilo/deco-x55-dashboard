@@ -30,6 +30,9 @@ import type {
   SpeedTestState,
   ParentalInput,
   ParentalState,
+  AutoUpdateUpdate,
+  MaintenanceSettings,
+  RebootScheduleUpdate,
 } from "../../shared/types.ts"
 
 // Shared by the real router, the demo router and the static (browser-only) demo build: no Node imports here.
@@ -115,6 +118,10 @@ export interface DecoApi {
   modifyProfile(id: string, u: ParentalInput): Promise<void>
   pauseProfile(id: string, paused: boolean): Promise<void>
   removeProfile(id: string): Promise<void>
+  /** reboot schedule and automatic firmware updates, both kept and run by the Deco itself */
+  maintenance(): Promise<MaintenanceSettings>
+  setRebootSchedule(u: RebootScheduleUpdate): Promise<void>
+  setAutoUpdate(u: AutoUpdateUpdate): Promise<void>
   raw(path: string, payload: unknown): Promise<unknown>
   rawTmp(opcode: number, params: unknown): Promise<unknown>
   logout(): Promise<void>

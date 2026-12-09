@@ -12,6 +12,7 @@ import { parseDdnsUpdate, parseDhcpUpdate, parseDmzUpdate, parseIpv6Update, pars
 import { parseAccountEmail, parsePortForward } from "../shared/portforward.ts"
 import { parseParentalInput, parsePause } from "../shared/parental.ts"
 import { parseBandwidthUpdate, parsePriorityUpdate, parseQosMode } from "../shared/qos.ts"
+import { parseAutoUpdateUpdate, parseRebootScheduleUpdate } from "../shared/maintenance.ts"
 import { parseChannelUpdate, parseEnable, parseGuestUpdate, parseLedUpdate, parseSecurityUpdate, parseWifiScheduleUpdate } from "../shared/wifi.ts"
 import type { SessionInfo } from "../shared/types.ts"
 import { RealDecoApi, type DecoApi } from "./deco/api.ts"
@@ -266,7 +267,7 @@ const heavy = async (c: Context, next: () => Promise<void>) => {
 for (const path of [
   "/api/logs", "/api/wifi", "/api/reboot", "/api/raw", "/api/time", "/api/firmware/check", "/api/firmware/upgrade",
   "/api/clients/:mac/rename", "/api/clients/:mac/block", "/api/clients/:mac/unblock", "/api/blocked", "/api/reservations", "/api/reservations/:mac",
-  "/api/port-forwarding", "/api/port-forwarding/*", "/api/account", "/api/network", "/api/network/*", "/api/wifi/*",
+  "/api/port-forwarding", "/api/port-forwarding/*", "/api/account", "/api/network", "/api/network/*", "/api/wifi/*", "/api/maintenance/*",
 ]) app.use(path, heavy)
 
 app.get("/api/logs", async (c) => c.json(await current(c)!.api.logs()))
@@ -519,6 +520,24 @@ app.delete("/api/parental/:id", async (c) => {
   const id = c.req.param("id")
   if (!PROFILE_ID.test(id)) return fail(c, 400, "bad_request", "Invalid profile")
   await current(c)!.api.removeProfile(id)
+  return c.json({ ok: true })
+})
+
+// ---- Scheduled maintenance (kept and run by the Deco itself) --------------------
+
+app.get("/api/maintenance", async (c) => c.json(await current(c)!.api.maintenance()))
+
+app.put("/api/maintenance/reboot", async (c) => {
+  const u = parseRebootScheduleUpdate(await jsonBody(c))
+  if (!u) return fail(c, 400, "bad_request", "Invalid reboot schedule")
+  await current(c)!.api.setRebootSchedule(u)
+  return c.json({ ok: true })
+})
+
+app.put("/api/maintenance/auto-update", async (c) => {
+  const u = parseAutoUpdateUpdate(await jsonBody(c))
+  if (!u) return fail(c, 400, "bad_request", "Invalid update window")
+  await current(c)!.api.setAutoUpdate(u)
   return c.json({ ok: true })
 })
 
