@@ -6,6 +6,8 @@ Format: one `## X.Y.Z - YYYY-MM-DD` heading per release, newest first, with one 
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-09
+
 - **Update notices.** The dashboard tells you when a newer version is out, with a link to what changed.
 - **What's new.** After an update, a window like this one lists what changed. Click the version at the bottom of the sidebar to see it again.
 - The sidebar no longer shows the router model under the title.
