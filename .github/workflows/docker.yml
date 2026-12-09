@@ -24,6 +24,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # A release tag needs a matching package.json version and a CHANGELOG.md entry (shown in the dashboard after updating).
+      - if: startsWith(github.ref, 'refs/tags/v')
+        run: node scripts/check-release.mjs "${{ github.ref_name }}"
+
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
 

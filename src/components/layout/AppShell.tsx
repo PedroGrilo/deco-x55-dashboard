@@ -16,17 +16,17 @@ import { Kbd } from "@/components/kbd"
 import { StatusDot } from "@/components/StatusDot"
 import { DemoBanner } from "@/components/DemoBanner"
 import { UpdateBanner } from "@/components/UpdateBanner"
+import { WhatsNew } from "@/components/WhatsNew"
 import { BrandMark } from "./BrandMark"
 import { NAV } from "./nav"
 import { LangMenu, ThemeMenu } from "./Toggles"
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform)
 
-function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
+function Sidebar({ onNavigate, onShowChanges }: { onNavigate?: () => void; onShowChanges: () => void }) {
   const { data } = useOverview()
   const session = useSession()
   const { t } = useI18n()
-  const master = data?.nodes.find((n) => n.role === "master")
   const online = data?.clients.filter((c) => c.online).length
   const updates = data?.nodes.filter((n) => n.newVersion).length ?? 0
   const ms = data?.latency?.targets.map((x) => x.ms).filter((x): x is number => x !== null)
@@ -37,10 +37,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
     <div className="flex h-full flex-col">
       <div className="flex h-14 items-center gap-2.5 px-5">
         <BrandMark className="size-7" />
-        <div className="min-w-0 leading-tight">
-          <div className="text-sm font-semibold">Deco Network</div>
-          <div className="truncate text-[11px] text-muted-foreground">{master?.model ?? "Mesh Wi‑Fi"}</div>
-        </div>
+        <div className="text-sm font-semibold">Deco Network</div>
       </div>
       <nav className="mt-2 flex flex-1 flex-col gap-0.5 px-3">
         {NAV.map((item) => (
@@ -78,7 +75,9 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       </div>
       {session.data?.version && (
         <div className="mx-5 mb-3 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-          <span className="font-mono">v{session.data.version}</span>
+          <button type="button" onClick={onShowChanges} className="font-mono underline-offset-4 hover:text-foreground hover:underline" title={t("whatsnew.title")}>
+            v{session.data.version}
+          </button>
           {session.data.update && (
             <a href={session.data.update.url} target="_blank" rel="noopener" className="font-medium text-brand underline-offset-4 hover:underline">
               {t("update.available", { version: session.data.update.version })}
@@ -97,6 +96,7 @@ export function AppShell() {
   const { t, locale } = useI18n()
   const [mobileOpen, setMobileOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [changesOpen, setChangesOpen] = useState(false)
   const location = useLocation()
   const current = NAV.find((n) => (n.end ? location.pathname === n.to : location.pathname.startsWith(n.to)))
   const expired = overview.error instanceof ApiError && overview.error.status === 401
@@ -119,13 +119,19 @@ export function AppShell() {
   return (
     <div className="flex min-h-dvh">
       <aside className="glass-bar sticky top-0 hidden h-dvh w-60 shrink-0 border-r lg:block">
-        <Sidebar />
+        <Sidebar onShowChanges={() => setChangesOpen(true)} />
       </aside>
 
       <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
         <SheetContent side="left" className="w-64 p-0">
           <SheetTitle className="sr-only">{t("nav.menu")}</SheetTitle>
-          <Sidebar onNavigate={() => setMobileOpen(false)} />
+          <Sidebar
+            onNavigate={() => setMobileOpen(false)}
+            onShowChanges={() => {
+              setMobileOpen(false)
+              setChangesOpen(true)
+            }}
+          />
         </SheetContent>
       </Sheet>
 
@@ -206,6 +212,7 @@ export function AppShell() {
         </main>
       </div>
 
+      <WhatsNew open={changesOpen} onOpenChange={setChangesOpen} />
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} onLogout={logout} />
     </div>
   )
