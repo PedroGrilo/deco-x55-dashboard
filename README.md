@@ -192,6 +192,7 @@ All options are environment variables (set them in `docker-compose.yml`).
 | `COOKIE_SECURE` | `false` | Mark the session cookie `Secure` (use with HTTPS). |
 | `DATA_DIR` | `./data` (`/data` in Docker) | Where `dashboard.json` (names, notes, remembered clients) is stored; empty keeps it in memory. |
 | `FORGET_AFTER_DAYS` | `30` | Drop remembered offline clients after this many days; `0` keeps them. |
+| `UPDATE_CHECK` | `true` | Check GitHub every few hours for a newer release and show a notice in the dashboard; only the public tag list is fetched. |
 | `DECO_PARALLEL` | `4` | Router requests sent at once; `1` sends them one by one. |
 
 Latency, events and per-client traffic are computed by the dashboard from consecutive readings (the Deco has no API for them) and start over when the container restarts. Custom names, notes and previously seen clients are stored by the dashboard in `DATA_DIR`, so they survive restarts and are shared by every browser.

@@ -15,6 +15,7 @@ import { CommandPalette } from "@/components/CommandPalette"
 import { Kbd } from "@/components/kbd"
 import { StatusDot } from "@/components/StatusDot"
 import { DemoBanner } from "@/components/DemoBanner"
+import { UpdateBanner } from "@/components/UpdateBanner"
 import { BrandMark } from "./BrandMark"
 import { NAV } from "./nav"
 import { LangMenu, ThemeMenu } from "./Toggles"
@@ -23,6 +24,7 @@ const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigat
 
 function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { data } = useOverview()
+  const session = useSession()
   const { t } = useI18n()
   const master = data?.nodes.find((n) => n.role === "master")
   const online = data?.clients.filter((c) => c.online).length
@@ -74,6 +76,16 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         </div>
         <div className="mt-1 truncate font-mono text-muted-foreground">{data?.wan?.ip || "—"}</div>
       </div>
+      {session.data?.version && (
+        <div className="mx-5 mb-3 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+          <span className="font-mono">v{session.data.version}</span>
+          {session.data.update && (
+            <a href={session.data.update.url} target="_blank" rel="noopener" className="font-medium text-brand underline-offset-4 hover:underline">
+              {t("update.available", { version: session.data.update.version })}
+            </a>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -119,6 +131,7 @@ export function AppShell() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <DemoBanner />
+        <UpdateBanner />
         <header className="glass-bar sticky top-0 z-20 flex h-14 items-center gap-2 border-b px-4 md:px-6">
           <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={() => setMobileOpen(true)} aria-label={t("nav.menu")}>
             <Menu className="size-5" />

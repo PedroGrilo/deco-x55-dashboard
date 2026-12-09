@@ -2,6 +2,7 @@ import path from "node:path"
 import { defineConfig, type Plugin } from "vite"
 import react from "@vitejs/plugin-react"
 import tailwindcss from "@tailwindcss/vite"
+import pkg from "./package.json" with { type: "json" }
 
 // Override to run a second dev server next to the default one (see .claude/launch.json).
 const API = process.env.API_URL ?? "http://localhost:8080"
@@ -38,6 +39,7 @@ export default defineConfig(({ mode }) => ({
   resolve: {
     alias: { "@": path.resolve(import.meta.dirname, "./src") },
   },
+  define: { "import.meta.env.VITE_APP_VERSION": JSON.stringify(pkg.version) },
   build: { chunkSizeWarningLimit: 1500 },
   server: {
     port: Number(process.env.WEB_PORT ?? 5173),

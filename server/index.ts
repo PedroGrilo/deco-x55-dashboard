@@ -18,6 +18,7 @@ import { DecoError } from "./deco/transport.ts"
 import { HostError, RateLimiter, RAW_PATH, assertRouterHost, parseLanIp, parseMac, parseMacs, parseRouterName, parseWifiUpdate } from "./security.ts"
 import { DataFile, RouterMemory, parseLabel } from "./store.ts"
 import { Tracker } from "./tracker.ts"
+import { APP_VERSION, UpdateChecker } from "./version.ts"
 
 const PORT = Number(process.env.PORT ?? 8080)
 const DEFAULT_HOST = process.env.DECO_HOST ?? "192.168.1.254"
@@ -41,6 +42,10 @@ const DATA_DIR = process.env.DATA_DIR ?? "./data"
 /** Offline clients the dashboard remembers are dropped after this many days (0 = never). */
 const FORGET_AFTER_DAYS = Math.max(0, Number(process.env.FORGET_AFTER_DAYS ?? 30) || 0)
 const MAX_SESSIONS = 500
+/** Check GitHub for newer releases and tell dashboard users (no data about this install is sent). */
+const UPDATE_CHECK = process.env.UPDATE_CHECK !== "false"
+const updates = new UpdateChecker()
+if (UPDATE_CHECK) updates.start()
 /** Per-process key: router passwords are only ever kept as a keyed digest in the lookup table. */
 const PROCESS_KEY = randomBytes(32)
 
@@ -186,6 +191,8 @@ app.get("/api/session", (c) => {
     lockHost: LOCK_HOST,
     rawConsole: ALLOW_RAW,
     storage: e?.api.demo || !dataFile.persistent ? "memory" : "file",
+    version: APP_VERSION,
+    update: e && !e.api.demo ? updates.info() : undefined,
   }
   return c.json(info)
 })

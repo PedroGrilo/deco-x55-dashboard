@@ -225,6 +225,16 @@ export interface SessionInfo {
   rawConsole: boolean
   /** where custom names, notes and remembered clients are kept */
   storage?: "file" | "memory"
+  /** version of the running dashboard */
+  version?: string
+  /** a newer release is out (UPDATE_CHECK) */
+  update?: UpdateInfo
+}
+
+export interface UpdateInfo {
+  version: string
+  /** release page on GitHub */
+  url: string
 }
 
 export type PortProtocol = "ALL" | "TCP" | "UDP"

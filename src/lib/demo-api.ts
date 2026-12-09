@@ -74,6 +74,7 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
     lockHost: false,
     rawConsole: false,
     storage: "memory",
+    version: import.meta.env.VITE_APP_VERSION,
   })],
   ["POST", /^login$/, async () => {
     // Any address and password work: there is only the demo router here.
