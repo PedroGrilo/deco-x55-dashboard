@@ -6,6 +6,9 @@ Format: one `## X.Y.Z - YYYY-MM-DD` heading per release, newest first, with one 
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-09
+
+- **Parental controls.** A new page for the Deco's profiles: group someone's devices, pause their internet, set a daily time limit for weekdays and weekends, a bedtime and blocked websites.
 - The notice about a new version now shows up within minutes of the release, instead of up to six hours later.
 
 ## 0.4.0 - 2026-12-09
