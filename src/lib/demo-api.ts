@@ -8,6 +8,7 @@ import { DemoDecoApi } from "../../server/deco/demo.ts"
 import { DecoError } from "../../server/deco/common.ts"
 import { parseDdnsUpdate, parseDhcpUpdate, parseDmzUpdate, parseIpv6Update, parseLanUpdate, parseMode, parseVlanUpdate, parseWanUpdate } from "../../shared/network.ts"
 import { parseAccountEmail, parsePortForward } from "../../shared/portforward.ts"
+import { parseParentalInput, parsePause } from "../../shared/parental.ts"
 import { parseBandwidthUpdate, parsePriorityUpdate, parseQosMode } from "../../shared/qos.ts"
 import { parseChannelUpdate, parseEnable, parseGuestUpdate, parseLedUpdate, parseSecurityUpdate, parseWifiScheduleUpdate } from "../../shared/wifi.ts"
 import { RouterMemory, emptyRouter, parseLabel, type MemoryFile, type RouterData } from "../../server/memory.ts"
@@ -190,6 +191,24 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
   ["GET", /^speedtest$/, async () => memory.speedTests(await router.speedTest())],
   ["POST", /^speedtest$/, async () => {
     await router.startSpeedTest()
+    return { ok: true }
+  }],
+  ["GET", /^parental$/, () => router.parental()],
+  ["POST", /^parental$/, async (_, b) => {
+    await router.addProfile(parseParentalInput(b) ?? fail(400, "bad_request", "Invalid profile"))
+    return { ok: true }
+  }],
+  ["PUT", /^parental\/([^/]+)\/pause$/, async ([id], b) => {
+    const paused = parsePause(b)
+    await router.pauseProfile(decodeURIComponent(id), paused ?? fail(400, "bad_request", "Invalid profile"))
+    return { ok: true }
+  }],
+  ["PUT", /^parental\/([^/]+)$/, async ([id], b) => {
+    await router.modifyProfile(decodeURIComponent(id), parseParentalInput(b) ?? fail(400, "bad_request", "Invalid profile"))
+    return { ok: true }
+  }],
+  ["DELETE", /^parental\/([^/]+)$/, async ([id]) => {
+    await router.removeProfile(decodeURIComponent(id))
     return { ok: true }
   }],
   ["GET", /^qos$/, () => router.qos()],

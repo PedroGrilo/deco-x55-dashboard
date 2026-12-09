@@ -38,6 +38,8 @@ import type {
   QosMode,
   QosSettings,
   SpeedTestState,
+  ParentalInput,
+  ParentalState,
 } from "../../shared/types.ts"
 import { dhcpProblem, inSubnet, lanProblem } from "../../shared/network.ts"
 import { timezoneOffset } from "../../shared/timezones.ts"
@@ -59,6 +61,7 @@ import {
 } from "./network.ts"
 import { Op, TmpChannel, type TmpClient } from "./tmp.ts"
 import { SPEEDTEST_START_PARAMS, SPEEDTEST_TIMEOUT_MS, bandwidthParams, mapBandwidth, mapQosMode, mapSpeedTest, priorityParams, qosModeParams, speedTestPhase } from "./qos.ts"
+import { addParams, mapParental, modifyParams, pauseParams, removeParams } from "./parental.ts"
 import { EMPTY_WIFI_ADVANCED, channelParams, guestParams, ledParams, mapWifiAdvanced, securityParams, wifiParams, wifiScheduleParams, type RawWifiAdvanced } from "./wifi.ts"
 
 export { sleep, type DecoApi }
@@ -977,8 +980,61 @@ export class RealDecoApi implements DecoApi {
     await this.netChange((c) => c.call(Op.CLIENT_LIST_SET, priorityParams(cur?.mac ?? normMac(mac), cur?.space_id, duration)))
   }
 
+  // ---- Parental controls (TMP; HomeShield profiles, see parental.ts) ----
+
+  async parental(): Promise<ParentalState> {
+    const account = this.tmp.account
+    if (!account) return { status: "needs_account", profiles: [], maxProfiles: 16, maxClients: 32, maxWebsites: 32 }
+    const r = await this.tmp.run((c) => this.need(c, Op.PARENTAL_OWNER_LIST_GET))
+    return mapParental(r, account)
+  }
+
+  /** A device can only be in one profile: refuse before the router does, with a clearer error. */
+  private checkClients(list: Raw, u: ParentalInput, id?: string) {
+    const taken = new Set(
+      ((list.owner_list ?? []) as Raw[]).filter((o) => String(o.owner_id) !== id).flatMap((o) => ((o.client_list ?? []) as unknown[]).map(normMac)),
+    )
+    if (u.clients.some((m) => taken.has(m))) throw new DecoError("client_in_profile", "One of these devices is already in another profile", 409)
+  }
+
+  async addProfile(u: ParentalInput) {
+    await this.netChange(async (c) => {
+      const list = await this.need(c, Op.PARENTAL_OWNER_LIST_GET)
+      const max = Number(list.owner_max_count) || 16
+      if (((list.owner_list ?? []) as Raw[]).length >= max) throw new DecoError("profiles_full", "This Deco has no room for another profile", 409)
+      this.checkClients(list, u)
+      const res = await c.call<Raw>(Op.PARENTAL_OWNER_ADD, addParams(u))
+      const id = String(res?.owner_id ?? "")
+      if (!id) throw new DecoError("router_bad_reply", "The router did not return the new profile", 502)
+      // The app creates the profile first and sets its rules in the following screens.
+      await c.call(Op.PARENTAL_OWNER_MODIFY, modifyParams(id, u))
+    })
+  }
+
+  async modifyProfile(id: string, u: ParentalInput) {
+    await this.netChange(async (c) => {
+      const list = await this.need(c, Op.PARENTAL_OWNER_LIST_GET)
+      if (!((list.owner_list ?? []) as Raw[]).some((o) => String(o.owner_id) === id)) throw new DecoError("not_found", "That profile no longer exists", 404)
+      this.checkClients(list, u, id)
+      await c.call(Op.PARENTAL_OWNER_MODIFY, modifyParams(id, u))
+    })
+  }
+
+  async pauseProfile(id: string, paused: boolean) {
+    await this.netChange((c) => c.call(Op.PARENTAL_OWNER_MODIFY, pauseParams(id, paused)))
+  }
+
+  async removeProfile(id: string) {
+    await this.netChange((c) => c.call(Op.PARENTAL_OWNER_LIST_REMOVE, removeParams(id)))
+  }
+
   raw(path: string, payload: unknown) {
     return this.t.request(path.replace(/^\/+/, ""), payload)
+  }
+
+  /** API console: one TMP command (needs the TP-Link account e-mail, like port forwarding). */
+  rawTmp(opcode: number, params: unknown) {
+    return this.tmp.run((c) => c.call(opcode, params))
   }
 
   logout() {

@@ -10,13 +10,14 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie"
 import { secureHeaders } from "hono/secure-headers"
 import { parseDdnsUpdate, parseDhcpUpdate, parseDmzUpdate, parseIpv6Update, parseLanUpdate, parseMode, parseVlanUpdate, parseWanUpdate } from "../shared/network.ts"
 import { parseAccountEmail, parsePortForward } from "../shared/portforward.ts"
+import { parseParentalInput, parsePause } from "../shared/parental.ts"
 import { parseBandwidthUpdate, parsePriorityUpdate, parseQosMode } from "../shared/qos.ts"
 import { parseChannelUpdate, parseEnable, parseGuestUpdate, parseLedUpdate, parseSecurityUpdate, parseWifiScheduleUpdate } from "../shared/wifi.ts"
 import type { SessionInfo } from "../shared/types.ts"
 import { RealDecoApi, type DecoApi } from "./deco/api.ts"
 import { DemoDecoApi } from "./deco/demo.ts"
 import { DecoError } from "./deco/transport.ts"
-import { HostError, RateLimiter, RAW_PATH, assertRouterHost, parseLanIp, parseMac, parseMacs, parseRouterName, parseWifiUpdate } from "./security.ts"
+import { HostError, RateLimiter, RAW_PATH, RAW_TMP_PATH, assertRouterHost, parseLanIp, parseMac, parseMacs, parseRouterName, parseWifiUpdate } from "./security.ts"
 import { DataFile, RouterMemory, parseLabel } from "./store.ts"
 import { Tracker } from "./tracker.ts"
 import { APP_VERSION, UpdateChecker } from "./version.ts"
@@ -485,6 +486,42 @@ app.put("/api/clients/:mac/priority", async (c) => {
   return c.json({ ok: true })
 })
 
+// ---- Parental controls (HomeShield profiles over the local app channel) --------
+
+const PROFILE_ID = /^[A-Za-z0-9_-]{1,40}$/
+
+app.get("/api/parental", async (c) => c.json(await current(c)!.api.parental()))
+
+app.post("/api/parental", async (c) => {
+  const u = parseParentalInput(await jsonBody(c))
+  if (!u) return fail(c, 400, "bad_request", "Invalid profile")
+  await current(c)!.api.addProfile(u)
+  return c.json({ ok: true })
+})
+
+app.put("/api/parental/:id", async (c) => {
+  const id = c.req.param("id")
+  const u = parseParentalInput(await jsonBody(c))
+  if (!PROFILE_ID.test(id) || !u) return fail(c, 400, "bad_request", "Invalid profile")
+  await current(c)!.api.modifyProfile(id, u)
+  return c.json({ ok: true })
+})
+
+app.put("/api/parental/:id/pause", async (c) => {
+  const id = c.req.param("id")
+  const paused = parsePause(await jsonBody(c))
+  if (!PROFILE_ID.test(id) || paused === null) return fail(c, 400, "bad_request", "Invalid profile")
+  await current(c)!.api.pauseProfile(id, paused)
+  return c.json({ ok: true })
+})
+
+app.delete("/api/parental/:id", async (c) => {
+  const id = c.req.param("id")
+  if (!PROFILE_ID.test(id)) return fail(c, 400, "bad_request", "Invalid profile")
+  await current(c)!.api.removeProfile(id)
+  return c.json({ ok: true })
+})
+
 // ---- Dashboard-side labels (names and notes the router does not keep) ----
 
 app.patch("/api/clients/:mac", async (c) => {
@@ -541,7 +578,15 @@ app.post("/api/firmware/upgrade", async (c) => {
 app.post("/api/raw", async (c) => {
   if (!ALLOW_RAW) return fail(c, 403, "raw_disabled", "The API console is disabled")
   const { path, payload } = await jsonBody(c)
-  if (typeof path !== "string" || !RAW_PATH.test(path)) return fail(c, 400, "bad_request", "Path must look like admin/<module>?form=<name>")
+  const tmpOp = typeof path === "string" ? RAW_TMP_PATH.exec(path) : null
+  if (tmpOp) {
+    const op = Number(tmpOp[1])
+    if (op < 1 || op > 65535) return fail(c, 400, "bad_request", "Opcode out of range")
+    // An empty object means "no params", which is how the app sends its reads.
+    const params = payload && typeof payload === "object" && Object.keys(payload).length ? payload : null
+    return c.json({ result: await current(c)!.api.rawTmp(op, params) })
+  }
+  if (typeof path !== "string" || !RAW_PATH.test(path)) return fail(c, 400, "bad_request", "Path must look like admin/<module>?form=<name> or tmp/<opcode>")
   const body = payload && typeof payload === "object" && !Array.isArray(payload) ? payload : { operation: "read" }
   return c.json({ result: await current(c)!.api.raw(path, body) })
 })

@@ -104,6 +104,11 @@ export const Op = {
   QOS_MODE_SET: 16439,
   BANDWIDTH_GET: 16921,
   BANDWIDTH_SET: 16922,
+  // --- parental controls, HomeShield profiles (verified on an X55; see server/deco/parental.ts) ---
+  PARENTAL_OWNER_LIST_GET: 17008,
+  PARENTAL_OWNER_ADD: 17009,
+  PARENTAL_OWNER_LIST_REMOVE: 17010,
+  PARENTAL_OWNER_MODIFY: 17011,
 } as const
 
 export interface LocalCredential {

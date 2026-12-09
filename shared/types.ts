@@ -647,3 +647,53 @@ export interface PriorityUpdate {
   /** seconds of high priority, -1 = always, 0 = off */
   duration: number
 }
+
+// ---- Parental controls (HomeShield profiles over the local app channel) ----
+
+export interface ParentalLimits {
+  /** minutes a day, Monday to Friday; null = no limit */
+  workday: number | null
+  /** minutes a day, Saturday and Sunday; null = no limit */
+  weekend: number | null
+}
+
+/** No internet from start to end (minutes since midnight, end may be the next morning), every day. */
+export interface ParentalBedtime {
+  start: number
+  end: number
+}
+
+export interface ParentalProfile {
+  id: string
+  name: string
+  /** the profile's devices (MACs, AA-BB-CC-DD-EE-FF) */
+  clients: string[]
+  /** internet paused for every device in the profile */
+  paused: boolean
+  /** minutes online today */
+  todayOnline: number
+  /** minutes allowed today; null = no limit */
+  todayAllowed: number | null
+  limits: ParentalLimits
+  bedtime: ParentalBedtime | null
+  /** websites blocked for this profile */
+  websites: string[]
+}
+
+export interface ParentalState {
+  status: "ready" | "needs_account"
+  account?: string
+  profiles: ParentalProfile[]
+  maxProfiles: number
+  /** devices across all profiles */
+  maxClients: number
+  maxWebsites: number
+}
+
+export interface ParentalInput {
+  name: string
+  clients: string[]
+  limits: ParentalLimits
+  bedtime: ParentalBedtime | null
+  websites: string[]
+}

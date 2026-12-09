@@ -32,6 +32,8 @@ import type {
   QosMode,
   QosSettings,
   SpeedTestState,
+  ParentalInput,
+  ParentalState,
 } from "../../shared/types"
 
 export class ApiError extends Error {
@@ -128,6 +130,11 @@ export const api = {
   qos: () => http<QosSettings>("/api/qos"),
   setQosMode: (mode: QosMode) => http("/api/qos/mode", { method: "PUT", json: { mode } }),
   setBandwidth: (u: BandwidthUpdate) => http("/api/qos/bandwidth", { method: "PUT", json: u }),
+  parental: () => http<ParentalState>("/api/parental"),
+  addProfile: (u: ParentalInput) => http("/api/parental", { json: u }),
+  modifyProfile: ({ id, u }: { id: string; u: ParentalInput }) => http(`/api/parental/${encodeURIComponent(id)}`, { method: "PUT", json: u }),
+  pauseProfile: ({ id, paused }: { id: string; paused: boolean }) => http(`/api/parental/${encodeURIComponent(id)}/pause`, { method: "PUT", json: { paused } }),
+  removeProfile: (id: string) => http(`/api/parental/${encodeURIComponent(id)}`, { method: "DELETE" }),
   /** seconds of high priority, -1 = always, 0 = off */
   setPriority: ({ mac, duration }: { mac: string; duration: number }) =>
     http(`/api/clients/${encodeURIComponent(mac)}/priority`, { method: "PUT", json: { duration } }),
@@ -325,6 +332,18 @@ export function useQos() {
     retry: false,
     refetchOnWindowFocus: false,
     refetchInterval: () => (Date.now() < settleUntil ? 3000 : false),
+  })
+}
+
+/** Parental-control profiles: one read over the local app channel, never retried on its own. Refreshed every minute for the online time. */
+export function useParental() {
+  return useQuery({
+    queryKey: ["parental"],
+    queryFn: api.parental,
+    staleTime: 30_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchInterval: (q) => (Date.now() < settleUntil ? 3000 : q.state.data?.status === "ready" ? 60_000 : false),
   })
 }
 

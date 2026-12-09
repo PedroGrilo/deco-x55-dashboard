@@ -37,6 +37,7 @@ It runs as one small Docker container on your own hardware (home server, NAS, Ra
 | **Decos** | Model, firmware, IP, backhaul, signal and throughput for each node; names, notes, per-node reboot, firmware check and online update. |
 | **Wi‑Fi** | Turn the 2.4 / 5 GHz bands, the guest network and the IoT network on or off; change SSIDs and passwords. |
 | **Internet** | Connection quality over time (latency and failed probes), WAN and LAN details, and port forwarding rules (add, edit, remove). |
+| **Parental controls** | Profiles that group someone's devices: pause their internet, daily time limits for weekdays and weekends, a bedtime and blocked websites, all enforced by the Deco. |
 | **Activity** | Network events (clients joining and leaving, Decos or the Internet going down) and the router's own system log. |
 | **System** | Router time zone, network-wide reboot and a raw API console for exploring what your firmware supports. |
 

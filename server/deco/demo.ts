@@ -45,6 +45,9 @@ import type {
   QosSettings,
   SpeedTestResult,
   SpeedTestState,
+  ParentalInput,
+  ParentalProfile,
+  ParentalState,
 } from "../../shared/types.ts"
 import { dhcpProblem, hostRange, inSubnet, intToIp, ipToInt, lanProblem, subnetOf } from "../../shared/network.ts"
 import { timezoneOffset } from "../../shared/timezones.ts"
@@ -659,8 +662,79 @@ export class DemoDecoApi implements DecoApi {
     else this.priorities.set(mac, duration === -1 ? -1 : Date.now() + duration * 1000)
   }
 
+  // ---- Parental controls ----
+
+  private profiles: ParentalProfile[] = [
+    {
+      id: "1001",
+      name: "Crianças",
+      clients: [this.clients[6].mac, this.clients[3].mac],
+      paused: false,
+      todayOnline: 74,
+      todayAllowed: 120,
+      limits: { workday: 120, weekend: 180 },
+      bedtime: { start: 21 * 60 + 30, end: 7 * 60 },
+      websites: ["tiktok.com"],
+    },
+    {
+      id: "1002",
+      name: "Convidados",
+      clients: [this.clients[10].mac],
+      paused: true,
+      todayOnline: 12,
+      todayAllowed: null,
+      limits: { workday: null, weekend: null },
+      bedtime: null,
+      websites: [],
+    },
+  ]
+  private nextProfile = 1003
+
+  async parental(): Promise<ParentalState> {
+    await this.login()
+    if (!this.account) return { status: "needs_account", profiles: [], maxProfiles: 16, maxClients: 32, maxWebsites: 32 }
+    return { status: "ready", account: this.account, profiles: structuredClone(this.profiles), maxProfiles: 16, maxClients: 32, maxWebsites: 32 }
+  }
+
+  private checkClients(u: ParentalInput, id?: string) {
+    const taken = new Set(this.profiles.filter((p) => p.id !== id).flatMap((p) => p.clients))
+    if (u.clients.some((m) => taken.has(m))) throw new DecoError("client_in_profile", "One of these devices is already in another profile", 409)
+  }
+
+  private allowedToday(u: ParentalInput) {
+    const day = new Date().getDay()
+    return (day === 0 || day === 6 ? u.limits.weekend : u.limits.workday) ?? null
+  }
+
+  async addProfile(u: ParentalInput) {
+    if (this.profiles.length >= 16) throw new DecoError("profiles_full", "This Deco has no room for another profile", 409)
+    this.checkClients(u)
+    this.profiles.push({ id: String(this.nextProfile++), paused: false, todayOnline: 0, ...u, todayAllowed: this.allowedToday(u) })
+  }
+
+  async modifyProfile(id: string, u: ParentalInput) {
+    const p = this.profiles.find((x) => x.id === id)
+    if (!p) throw new DecoError("not_found", "That profile no longer exists", 404)
+    this.checkClients(u, id)
+    Object.assign(p, u, { todayAllowed: this.allowedToday(u) })
+  }
+
+  async pauseProfile(id: string, paused: boolean) {
+    const p = this.profiles.find((x) => x.id === id)
+    if (!p) throw new DecoError("not_found", "That profile no longer exists", 404)
+    p.paused = paused
+  }
+
+  async removeProfile(id: string) {
+    this.profiles = this.profiles.filter((p) => p.id !== id)
+  }
+
   async raw(path: string, payload: unknown) {
     return { demo: true, path, echo: payload }
+  }
+
+  async rawTmp(opcode: number, params: unknown) {
+    return { demo: true, opcode, echo: params }
   }
 
   async logout() {}

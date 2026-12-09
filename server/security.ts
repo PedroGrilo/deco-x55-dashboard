@@ -143,6 +143,8 @@ export function parseMacs(v: unknown): string[] | undefined | null {
 
 /** Raw console requests are limited to the router's own admin forms. */
 export const RAW_PATH = /^admin\/[a-z0-9_]{1,40}\?form=[a-z0-9_]{1,40}$/i
+/** A TMP opcode for the API console ("tmp/17008"): the app's local control channel. */
+export const RAW_TMP_PATH = /^tmp\/(\d{1,5})$/
 
 /** A LAN IPv4 address for a DHCP reservation, or null. */
 export function parseLanIp(v: unknown): string | null {

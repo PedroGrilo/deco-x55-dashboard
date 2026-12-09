@@ -11,6 +11,7 @@ const pages = {
   devices: () => import("@/pages/Devices"),
   wifi: () => import("@/pages/Wifi"),
   internet: () => import("@/pages/Internet"),
+  parental: () => import("@/pages/Parental"),
   activity: () => import("@/pages/Activity"),
   system: () => import("@/pages/System"),
 }
@@ -20,6 +21,7 @@ const ClientsPage = lazy(pages.clients)
 const DevicesPage = lazy(pages.devices)
 const WifiPage = lazy(pages.wifi)
 const InternetPage = lazy(pages.internet)
+const ParentalPage = lazy(pages.parental)
 const ActivityPage = lazy(pages.activity)
 const SystemPage = lazy(pages.system)
 
@@ -62,6 +64,7 @@ export default function App() {
         <Route path="devices" element={<DevicesPage />} />
         <Route path="wifi" element={<WifiPage />} />
         <Route path="internet" element={<InternetPage />} />
+        <Route path="parental" element={<ParentalPage />} />
         <Route path="activity" element={<ActivityPage />} />
         <Route path="system" element={<SystemPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />

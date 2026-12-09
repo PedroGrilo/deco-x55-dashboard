@@ -28,6 +28,8 @@ import type {
   QosMode,
   QosSettings,
   SpeedTestState,
+  ParentalInput,
+  ParentalState,
 } from "../../shared/types.ts"
 
 // Shared by the real router, the demo router and the static (browser-only) demo build: no Node imports here.
@@ -107,7 +109,14 @@ export interface DecoApi {
   setBandwidth(u: BandwidthUpdate): Promise<void>
   /** high priority for one client: seconds, -1 = always, 0 = off */
   setPriority(mac: string, duration: number): Promise<void>
+  /** parental-control profiles (HomeShield) */
+  parental(): Promise<ParentalState>
+  addProfile(u: ParentalInput): Promise<void>
+  modifyProfile(id: string, u: ParentalInput): Promise<void>
+  pauseProfile(id: string, paused: boolean): Promise<void>
+  removeProfile(id: string): Promise<void>
   raw(path: string, payload: unknown): Promise<unknown>
+  rawTmp(opcode: number, params: unknown): Promise<unknown>
   logout(): Promise<void>
 }
 
