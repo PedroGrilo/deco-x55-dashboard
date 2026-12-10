@@ -37,6 +37,19 @@ import type {
   AutoUpdateUpdate,
   MaintenanceSettings,
   RebootScheduleUpdate,
+  ClientMesh,
+  ClientMeshUpdate,
+  MeshSettings,
+  RoomUpdate,
+  NotifyResult,
+  NotifySettings,
+  NotifyUpdate,
+  VpnAccountInput,
+  VpnClientServerInput,
+  VpnClientUpdate,
+  VpnServerInput,
+  VpnState,
+  VpnType,
 } from "../../shared/types"
 
 export class ApiError extends Error {
@@ -144,6 +157,32 @@ export const api = {
   maintenance: () => http<MaintenanceSettings>("/api/maintenance"),
   setRebootSchedule: (u: RebootScheduleUpdate) => http("/api/maintenance/reboot", { method: "PUT", json: u }),
   setAutoUpdate: (u: AutoUpdateUpdate) => http("/api/maintenance/auto-update", { method: "PUT", json: u }),
+  setNodeRoom: ({ mac, u }: { mac: string; u: RoomUpdate }) => http(`/api/nodes/${encodeURIComponent(mac)}/room`, { method: "PUT", json: u }),
+  removeNode: (mac: string) => http(`/api/nodes/${encodeURIComponent(mac)}`, { method: "DELETE" }),
+  mesh: () => http<MeshSettings>("/api/mesh"),
+  setWiredAutoAdd: (enable: boolean) => http("/api/mesh/wired-auto", { method: "PUT", json: { enable } }),
+  clientMesh: (mac: string) => http<ClientMesh>(`/api/clients/${encodeURIComponent(mac)}/mesh`),
+  setClientMesh: ({ mac, u }: { mac: string; u: ClientMeshUpdate }) => http(`/api/clients/${encodeURIComponent(mac)}/mesh`, { method: "PUT", json: u }),
+  vpn: () => http<VpnState>("/api/vpn"),
+  addVpnServer: (u: VpnServerInput) => http("/api/vpn/servers", { json: u }),
+  modifyVpnServer: (u: VpnServerInput) => http(`/api/vpn/servers/${u.type}`, { method: "PUT", json: u }),
+  setVpnServerEnabled: ({ type, enable }: { type: VpnType; enable: boolean }) => http(`/api/vpn/servers/${type}/enable`, { method: "PUT", json: { enable } }),
+  removeVpnServer: (type: VpnType) => http(`/api/vpn/servers/${type}`, { method: "DELETE" }),
+  addVpnAccount: ({ type, u }: { type: VpnType; u: VpnAccountInput }) => http(`/api/vpn/servers/${type}/accounts`, { json: u }),
+  modifyVpnAccount: ({ type, id, u }: { type: VpnType; id: string; u: VpnAccountInput }) =>
+    http(`/api/vpn/servers/${type}/accounts/${encodeURIComponent(id)}`, { method: "PUT", json: u }),
+  removeVpnAccount: ({ type, id }: { type: VpnType; id: string }) => http(`/api/vpn/servers/${type}/accounts/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  disconnectVpn: ({ type, id }: { type: VpnType; id: string }) => http(`/api/vpn/servers/${type}/connections/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  vpnConfig: ({ type, accountId }: { type: VpnType; accountId?: string }) =>
+    http<{ filename: string; text: string }>(`/api/vpn/servers/${type}/config${accountId ? `?account=${encodeURIComponent(accountId)}` : ""}`),
+  addVpnClientServer: (u: VpnClientServerInput) => http("/api/vpn/client/servers", { json: u }),
+  modifyVpnClientServer: ({ id, u }: { id: string; u: VpnClientServerInput }) => http(`/api/vpn/client/servers/${encodeURIComponent(id)}`, { method: "PUT", json: u }),
+  removeVpnClientServer: (id: string) => http(`/api/vpn/client/servers/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  setVpnClient: (u: VpnClientUpdate) => http("/api/vpn/client", { method: "PUT", json: u }),
+  notify: () => http<NotifySettings>("/api/notify"),
+  setNotify: (u: NotifyUpdate) => http<NotifySettings>("/api/notify", { method: "PUT", json: u }),
+  testNotify: () => http<{ results: NotifyResult[] }>("/api/notify/test", { method: "POST" }),
+  sendReport: () => http<{ results: NotifyResult[] }>("/api/notify/report", { method: "POST" }),
 }
 
 // ---- Rolling history of totals, kept for the whole browser session --------
@@ -339,6 +378,33 @@ export function useQos() {
     refetchOnWindowFocus: false,
     refetchInterval: () => (Date.now() < settleUntil ? 3000 : false),
   })
+}
+
+/** Mesh options of the whole network (wired auto-add): one read over the local app channel. */
+export function useMesh() {
+  return useQuery({ queryKey: ["mesh"], queryFn: api.mesh, staleTime: 60_000, retry: false, refetchOnWindowFocus: false, refetchInterval: () => (Date.now() < settleUntil ? 3000 : false) })
+}
+
+/** One client's mesh settings, read when its detail panel opens. */
+export function useClientMesh(mac: string | null) {
+  return useQuery({
+    queryKey: ["client-mesh", mac],
+    queryFn: () => api.clientMesh(mac!),
+    enabled: !!mac,
+    staleTime: 30_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+  })
+}
+
+/** The Deco's VPN server and client: one read over the local app channel, never retried on its own. */
+export function useVpn() {
+  return useQuery({ queryKey: ["vpn"], queryFn: api.vpn, staleTime: 30_000, retry: false, refetchOnWindowFocus: false, refetchInterval: () => (Date.now() < settleUntil ? 3000 : false) })
+}
+
+/** Alert channels and the weekly report (kept by the dashboard server, not the router). */
+export function useNotify() {
+  return useQuery({ queryKey: ["notify"], queryFn: api.notify, staleTime: 60_000, refetchOnWindowFocus: false })
 }
 
 /** Reboot schedule and automatic updates: one read over the local app channel, never retried on its own. */

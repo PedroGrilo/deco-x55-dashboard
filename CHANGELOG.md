@@ -7,6 +7,10 @@ Format: one `## X.Y.Z - YYYY-MM-DD` heading per release, newest first, with one 
 ## Unreleased
 
 - **Scheduled maintenance.** On the System page, have the Deco reboot the network every day or once a week at a set time, and install new firmware on its own in a night-time window. Both run on the Deco itself, even when the dashboard is off.
+- **VPN.** A new page to run a VPN server on the Deco (WireGuard, OpenVPN, PPTP or L2TP/IPSec): manage accounts and devices, show a WireGuard device's QR code to import it straight into the WireGuard app, download the `.conf` or `.ovpn` file, and see and disconnect who is connected. As a VPN client, the Deco can send all devices, or only the ones you choose, out through a VPN you add, with an option to cut their internet if the VPN drops.
+- **Mesh management.** Change a Deco's room or remove it from the network from the Devices page, and let new Decos plugged in by cable join on their own. For a device on Wi-Fi, pick the Deco it should stay connected to, or stop it from moving between Decos.
+- **Alerts and weekly report.** On the System page, get a message by ntfy, Telegram or webhook when a new device joins the network, a Deco goes offline or the internet comes back after an outage (outages under 3 minutes stay quiet), plus a weekly summary. The server keeps watching with the dashboard closed; set `DECO_PASSWORD` so it also does after a restart.
+- Settings read over the Deco app's channel no longer fail when the Deco has a lot to send back (for example a long list of devices).
 
 ## 0.5.0 - 2026-12-09
 

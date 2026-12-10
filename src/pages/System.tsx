@@ -18,6 +18,7 @@ import { PageHeader } from "@/components/PageHeader"
 import { Spinner } from "@/components/spinner"
 import { ModeCard } from "@/components/network/ModeCard"
 import { MaintenanceCard } from "@/components/MaintenanceCard"
+import { NotificationsCard } from "@/components/NotificationsCard"
 import { RebootButton } from "./Devices"
 
 // Read-only forms used by the Deco's own local web UI.
@@ -339,6 +340,7 @@ export default function SystemPage() {
             </CardContent>
           </Card>
           <MaintenanceCard />
+          <NotificationsCard />
         </div>
       </div>
       {session.data?.rawConsole !== false && <ApiConsole />}

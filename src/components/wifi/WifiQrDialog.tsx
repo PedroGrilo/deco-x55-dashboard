@@ -1,12 +1,9 @@
 import { useMemo } from "react"
 import { Download } from "lucide-react"
-import { encode } from "uqr"
 import { useI18n } from "@/lib/i18n"
+import { qrPath } from "@/lib/qr"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-
-/** Quiet zone around the code, in modules (the standard asks for 4). */
-const BORDER = 4
 
 const escape = (s: string) => s.replace(/([\\;,:"])/g, "\\$1")
 
@@ -19,23 +16,6 @@ export function wifiQrText(n: { ssid: string; password: string; hidden?: boolean
   // WPA3-only networks need "SAE" on Android; everything else that has a password joins as "WPA".
   const type = open ? "nopass" : n.security === "wpa3" ? "SAE" : "WPA"
   return `WIFI:T:${type};S:${escape(n.ssid)};${open ? "" : `P:${escape(n.password)};`}${n.hidden ? "H:true;" : ""};`
-}
-
-/** One SVG path with a square per dark module. */
-function qrPath(text: string): { size: number; d: string } {
-  const { data, size } = encode(text, { ecc: "M", border: BORDER })
-  let d = ""
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      if (!data[y][x]) continue
-      // Join the dark modules of a row into one rectangle.
-      let w = 1
-      while (x + w < size && data[y][x + w]) w++
-      d += `M${x} ${y}h${w}v1h-${w}z`
-      x += w - 1
-    }
-  }
-  return { size, d }
 }
 
 const svgMarkup = (size: number, d: string) =>

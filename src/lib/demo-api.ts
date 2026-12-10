@@ -11,6 +11,9 @@ import { parseAccountEmail, parsePortForward } from "../../shared/portforward.ts
 import { parseParentalInput, parsePause } from "../../shared/parental.ts"
 import { parseBandwidthUpdate, parsePriorityUpdate, parseQosMode } from "../../shared/qos.ts"
 import { parseAutoUpdateUpdate, parseRebootScheduleUpdate } from "../../shared/maintenance.ts"
+import { parseClientMeshUpdate, parseRoomUpdate } from "../../shared/mesh.ts"
+import { applyNotifyUpdate, defaultNotify, parseNotifyUpdate, publicNotify } from "../../shared/notify.ts"
+import { isVpnType, parseVpnAccountInput, parseVpnClientServerInput, parseVpnClientUpdate, parseVpnServerInput } from "../../shared/vpn.ts"
 import { parseChannelUpdate, parseEnable, parseGuestUpdate, parseLedUpdate, parseSecurityUpdate, parseWifiScheduleUpdate } from "../../shared/wifi.ts"
 import { RouterMemory, emptyRouter, parseLabel, type MemoryFile, type RouterData } from "../../server/memory.ts"
 import { Tracker } from "../../server/events.ts"
@@ -57,6 +60,13 @@ function mac(v: unknown): string {
   const m = typeof v === "string" ? decodeURIComponent(v).toUpperCase().replace(/:/g, "-") : ""
   return MAC.test(m) ? m : fail(400, "bad_request", "Invalid MAC address")
 }
+
+let notify = defaultNotify()
+const notifyView = () => publicNotify(notify, { unattended: false, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
+const demoChannels = () =>
+  (["ntfy", "telegram", "webhook"] as const).filter((c) => notify[c]).map((channel) => ({ channel, ok: true }))
+
+const vpnType = (v: unknown) => (isVpnType(v) ? v : fail(400, "bad_request", "Invalid VPN server"))
 
 const lanIp = (v: unknown): string => (typeof v === "string" && IPV4.test(v) ? v : fail(400, "bad_request", "Invalid MAC or IP address"))
 
@@ -192,6 +202,88 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
   ["GET", /^speedtest$/, async () => memory.speedTests(await router.speedTest())],
   ["POST", /^speedtest$/, async () => {
     await router.startSpeedTest()
+    return { ok: true }
+  }],
+  ["PUT", /^nodes\/([^/]+)\/room$/, async ([m], b) => {
+    await router.setNodeRoom(mac(m), parseRoomUpdate(b) ?? fail(400, "bad_request", "Invalid room"))
+    return { ok: true }
+  }],
+  ["DELETE", /^nodes\/([^/]+)$/, async ([m]) => {
+    await router.removeNode(mac(m))
+    return { ok: true }
+  }],
+  ["GET", /^mesh$/, () => router.mesh()],
+  ["PUT", /^mesh\/wired-auto$/, async (_, b) => {
+    const enable = parseEnable(b)
+    await router.setWiredAutoAdd(enable ?? fail(400, "bad_request", "Invalid setting"))
+    return { ok: true }
+  }],
+  ["GET", /^clients\/([^/]+)\/mesh$/, ([m]) => router.clientMesh(mac(m))],
+  ["PUT", /^clients\/([^/]+)\/mesh$/, async ([m], b) => {
+    await router.setClientMesh(mac(m), parseClientMeshUpdate(b) ?? fail(400, "bad_request", "Invalid mesh setting"))
+    return { ok: true }
+  }],
+  ["GET", /^notify$/, () => notifyView()],
+  ["PUT", /^notify$/, (_, b) => {
+    const u = parseNotifyUpdate(b)
+    const next = u && applyNotifyUpdate(notify, u)
+    if (!next) fail(400, "bad_request", "Invalid alert settings")
+    notify = next!
+    return notifyView()
+  }],
+  // Nothing leaves the page in the demo: every configured channel "works".
+  ["POST", /^notify\/(test|report)$/, () => ({ results: demoChannels() })],
+  ["GET", /^vpn$/, () => router.vpn()],
+  ["POST", /^vpn\/servers$/, async (_, b) => {
+    await router.saveVpnServer(parseVpnServerInput(b, 253) ?? fail(400, "bad_request", "Invalid VPN server"), true)
+    return { ok: true }
+  }],
+  ["PUT", /^vpn\/servers\/([a-z]+)\/enable$/, async ([t], b) => {
+    await router.setVpnServerEnabled(vpnType(t), parseEnable(b) ?? fail(400, "bad_request", "Invalid setting"))
+    return { ok: true }
+  }],
+  ["POST", /^vpn\/servers\/([a-z]+)\/accounts$/, async ([t], b) => {
+    const type = vpnType(t)
+    await router.addVpnAccount(type, parseVpnAccountInput(b, type !== "wireguardvpn") ?? fail(400, "bad_request", "Invalid account"))
+    return { ok: true }
+  }],
+  ["PUT", /^vpn\/servers\/([a-z]+)\/accounts\/([^/]+)$/, async ([t, id], b) => {
+    await router.modifyVpnAccount(vpnType(t), decodeURIComponent(id), parseVpnAccountInput(b, false) ?? fail(400, "bad_request", "Invalid account"))
+    return { ok: true }
+  }],
+  ["DELETE", /^vpn\/servers\/([a-z]+)\/accounts\/([^/]+)$/, async ([t, id]) => {
+    await router.removeVpnAccount(vpnType(t), decodeURIComponent(id))
+    return { ok: true }
+  }],
+  ["DELETE", /^vpn\/servers\/([a-z]+)\/connections\/([^/]+)$/, async ([t, id]) => {
+    await router.disconnectVpn(vpnType(t), decodeURIComponent(id))
+    return { ok: true }
+  }],
+  ["GET", /^vpn\/servers\/([a-z]+)\/config(?:\?account=([^&]+))?$/, ([t, id]) => router.vpnConfig(vpnType(t), id ? decodeURIComponent(id) : undefined)],
+  ["PUT", /^vpn\/servers\/([a-z]+)$/, async ([t], b) => {
+    const u = parseVpnServerInput(b, 253)
+    if (!u || u.type !== vpnType(t)) fail(400, "bad_request", "Invalid VPN server")
+    await router.saveVpnServer(u!, false)
+    return { ok: true }
+  }],
+  ["DELETE", /^vpn\/servers\/([a-z]+)$/, async ([t]) => {
+    await router.removeVpnServer(vpnType(t))
+    return { ok: true }
+  }],
+  ["POST", /^vpn\/client\/servers$/, async (_, b) => {
+    await router.saveVpnClientServer(parseVpnClientServerInput(b, false) ?? fail(400, "bad_request", "Invalid VPN"))
+    return { ok: true }
+  }],
+  ["PUT", /^vpn\/client\/servers\/([^/]+)$/, async ([id], b) => {
+    await router.saveVpnClientServer(parseVpnClientServerInput(b, true) ?? fail(400, "bad_request", "Invalid VPN"), decodeURIComponent(id))
+    return { ok: true }
+  }],
+  ["DELETE", /^vpn\/client\/servers\/([^/]+)$/, async ([id]) => {
+    await router.removeVpnClientServer(decodeURIComponent(id))
+    return { ok: true }
+  }],
+  ["PUT", /^vpn\/client$/, async (_, b) => {
+    await router.setVpnClient(parseVpnClientUpdate(b) ?? fail(400, "bad_request", "Invalid VPN setting"))
     return { ok: true }
   }],
   ["GET", /^maintenance$/, () => router.maintenance()],

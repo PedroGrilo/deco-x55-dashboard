@@ -13,6 +13,8 @@ import { parseAccountEmail, parsePortForward } from "../shared/portforward.ts"
 import { parseParentalInput, parsePause } from "../shared/parental.ts"
 import { parseBandwidthUpdate, parsePriorityUpdate, parseQosMode } from "../shared/qos.ts"
 import { parseAutoUpdateUpdate, parseRebootScheduleUpdate } from "../shared/maintenance.ts"
+import { parseClientMeshUpdate, parseRoomUpdate } from "../shared/mesh.ts"
+import { isVpnType, parseVpnAccountInput, parseVpnClientServerInput, parseVpnClientUpdate, parseVpnServerInput } from "../shared/vpn.ts"
 import { parseChannelUpdate, parseEnable, parseGuestUpdate, parseLedUpdate, parseSecurityUpdate, parseWifiScheduleUpdate } from "../shared/wifi.ts"
 import type { SessionInfo } from "../shared/types.ts"
 import { RealDecoApi, type DecoApi } from "./deco/api.ts"
@@ -21,6 +23,8 @@ import { DecoError } from "./deco/transport.ts"
 import { HostError, RateLimiter, RAW_PATH, RAW_TMP_PATH, assertRouterHost, parseLanIp, parseMac, parseMacs, parseRouterName, parseWifiUpdate } from "./security.ts"
 import { DataFile, RouterMemory, parseLabel } from "./store.ts"
 import { Tracker } from "./tracker.ts"
+import { Notifier } from "./notify.ts"
+import { applyNotifyUpdate, parseNotifyUpdate, publicNotify } from "../shared/notify.ts"
 import { APP_VERSION, UpdateChecker } from "./version.ts"
 
 const PORT = Number(process.env.PORT ?? 8080)
@@ -47,6 +51,10 @@ const FORGET_AFTER_DAYS = Math.max(0, Number(process.env.FORGET_AFTER_DAYS ?? 30
 const MAX_SESSIONS = 500
 /** Check GitHub for newer releases and tell dashboard users (no data about this install is sent). */
 const UPDATE_CHECK = process.env.UPDATE_CHECK !== "false"
+/** Optional: the router password, so the server can watch it for alerts with nobody signed in (also after a restart). */
+const DECO_PASSWORD = process.env.DECO_PASSWORD ?? ""
+/** How often the server reads the router itself while alerts are on. */
+const WATCH_EVERY = 60_000
 const updates = new UpdateChecker()
 if (UPDATE_CHECK) updates.start()
 /** Per-process key: router passwords are only ever kept as a keyed digest in the lookup table. */
@@ -58,6 +66,22 @@ interface Entry {
   api: DecoApi
   tracker: Tracker
   memory: RouterMemory
+  notifier: Notifier
+  /** the DECO_PASSWORD router: kept with no session */
+  pinned?: boolean
+  lastSnapshot?: number
+}
+
+function makeEntry(api: DecoApi, memory: RouterMemory, router: string): Entry {
+  return { api, tracker: new Tracker(), memory, notifier: new Notifier(memory, router, api.demo) }
+}
+
+/** One read of the router through memory and tracker; feeds the alerts too. */
+async function snapshot(e: Entry) {
+  const o = e.memory.relabelEvents(e.tracker.apply(e.memory.apply(await e.api.overview())))
+  e.lastSnapshot = Date.now()
+  e.notifier.observe(o, e.memory.takeFresh()).catch((err) => console.warn("[notify]", (err as Error).message))
+  return o
 }
 const entries = new Map<string, Entry>()
 const dataFile = new DataFile(DATA_DIR ? resolve(DATA_DIR, "dashboard.json") : null)
@@ -80,7 +104,8 @@ setInterval(() => {
   for (const [id, s] of sessions) if (now - s.lastSeen > SESSION_TTL) sessions.delete(id)
   const used = new Set([...sessions.values()].map((s) => s.key))
   for (const [key, e] of entries) {
-    if (!used.has(key)) {
+    // With alerts on, the server keeps the router (and its password) to watch it with nobody signed in.
+    if (!used.has(key) && !e.pinned && !e.notifier.active()) {
       e.api.logout().catch(() => {})
       entries.delete(key)
     }
@@ -212,7 +237,7 @@ app.post("/api/login", async (c) => {
   if (host.trim().toLowerCase() === "demo") {
     if (!ALLOW_DEMO) return fail(c, 403, "demo_disabled", "Demo mode is disabled")
     key = "demo"
-    entry = entries.get(key) ?? { api: new DemoDecoApi(), tracker: new Tracker(), memory: new RouterMemory(demoFile, "demo", FORGET_AFTER_DAYS) }
+    entry = entries.get(key) ?? makeEntry(new DemoDecoApi(), new RouterMemory(demoFile, "demo", FORGET_AFTER_DAYS), "demo")
   } else {
     if (!password || password.length > 128) return fail(c, 400, "password_required", "Enter the Deco password")
     const target = await assertRouterHost(LOCK_HOST ? DEFAULT_HOST : host, ALLOW_PUBLIC_HOSTS)
@@ -222,7 +247,7 @@ app.post("/api/login", async (c) => {
       const api = new RealDecoApi(target, password)
       await api.login()
       // Labels belong to the router, not to the password: keep them when the password changes.
-      entry = { api, tracker: new Tracker(), memory: new RouterMemory(dataFile, target, FORGET_AFTER_DAYS) }
+      entry = makeEntry(api, new RouterMemory(dataFile, target, FORGET_AFTER_DAYS), target)
       api.setAccount(entry.memory.account ?? DEFAULT_ACCOUNT)
     }
   }
@@ -256,7 +281,7 @@ app.use("/api/*", async (c, next) => {
 
 app.get("/api/overview", async (c) => {
   const e = current(c)!
-  return c.json(e.memory.relabelEvents(e.tracker.apply(e.memory.apply(await e.api.overview()))))
+  return c.json(await snapshot(e))
 })
 
 const heavy = async (c: Context, next: () => Promise<void>) => {
@@ -267,7 +292,7 @@ const heavy = async (c: Context, next: () => Promise<void>) => {
 for (const path of [
   "/api/logs", "/api/wifi", "/api/reboot", "/api/raw", "/api/time", "/api/firmware/check", "/api/firmware/upgrade",
   "/api/clients/:mac/rename", "/api/clients/:mac/block", "/api/clients/:mac/unblock", "/api/blocked", "/api/reservations", "/api/reservations/:mac",
-  "/api/port-forwarding", "/api/port-forwarding/*", "/api/account", "/api/network", "/api/network/*", "/api/wifi/*", "/api/maintenance/*",
+  "/api/port-forwarding", "/api/port-forwarding/*", "/api/account", "/api/network", "/api/network/*", "/api/wifi/*", "/api/maintenance/*", "/api/mesh/*", "/api/nodes/:mac/room", "/api/vpn/*", "/api/notify", "/api/notify/*",
 ]) app.use(path, heavy)
 
 app.get("/api/logs", async (c) => c.json(await current(c)!.api.logs()))
@@ -540,6 +565,207 @@ app.put("/api/maintenance/auto-update", async (c) => {
   await current(c)!.api.setAutoUpdate(u)
   return c.json({ ok: true })
 })
+
+// ---- Mesh management (over the router's local app channel) ---------------------
+
+app.put("/api/nodes/:mac/room", async (c) => {
+  const mac = parseMac(c.req.param("mac"))
+  const u = parseRoomUpdate(await jsonBody(c))
+  if (!mac || !u) return fail(c, 400, "bad_request", "Invalid room")
+  await current(c)!.api.setNodeRoom(mac, u)
+  return c.json({ ok: true })
+})
+
+app.delete("/api/nodes/:mac", async (c) => {
+  const mac = parseMac(c.req.param("mac"))
+  if (!mac) return fail(c, 400, "bad_request", "Invalid MAC")
+  await current(c)!.api.removeNode(mac)
+  return c.json({ ok: true })
+})
+
+app.get("/api/mesh", async (c) => c.json(await current(c)!.api.mesh()))
+
+app.put("/api/mesh/wired-auto", async (c) => {
+  const enable = parseEnable(await jsonBody(c))
+  if (enable === null) return fail(c, 400, "bad_request", "Invalid setting")
+  await current(c)!.api.setWiredAutoAdd(enable)
+  return c.json({ ok: true })
+})
+
+app.get("/api/clients/:mac/mesh", async (c) => {
+  const mac = parseMac(c.req.param("mac"))
+  if (!mac) return fail(c, 400, "bad_request", "Invalid MAC")
+  return c.json(await current(c)!.api.clientMesh(mac))
+})
+
+app.put("/api/clients/:mac/mesh", async (c) => {
+  const mac = parseMac(c.req.param("mac"))
+  const u = parseClientMeshUpdate(await jsonBody(c))
+  if (!mac || !u) return fail(c, 400, "bad_request", "Invalid mesh setting")
+  await current(c)!.api.setClientMesh(mac, u)
+  return c.json({ ok: true })
+})
+
+// ---- VPN server and client (over the router's local app channel) ---------------
+
+/** Account and server ids are small numbers; connection ids are base64 keys (may hold + / =). */
+const VPN_ID = /^[\w.+/=-]{1,64}$/
+const vpnType = (c: Context) => {
+  const t = c.req.param("type")
+  return isVpnType(t) ? t : null
+}
+
+app.get("/api/vpn", async (c) => c.json(await current(c)!.api.vpn()))
+
+app.post("/api/vpn/servers", async (c) => {
+  const u = parseVpnServerInput(await jsonBody(c), 253)
+  if (!u) return fail(c, 400, "bad_request", "Invalid VPN server")
+  await current(c)!.api.saveVpnServer(u, true)
+  return c.json({ ok: true })
+})
+
+app.put("/api/vpn/servers/:type", async (c) => {
+  const type = vpnType(c)
+  const u = parseVpnServerInput(await jsonBody(c), 253)
+  if (!type || !u || u.type !== type) return fail(c, 400, "bad_request", "Invalid VPN server")
+  await current(c)!.api.saveVpnServer(u, false)
+  return c.json({ ok: true })
+})
+
+app.put("/api/vpn/servers/:type/enable", async (c) => {
+  const type = vpnType(c)
+  const enable = parseEnable(await jsonBody(c))
+  if (!type || enable === null) return fail(c, 400, "bad_request", "Invalid setting")
+  await current(c)!.api.setVpnServerEnabled(type, enable)
+  return c.json({ ok: true })
+})
+
+app.delete("/api/vpn/servers/:type", async (c) => {
+  const type = vpnType(c)
+  if (!type) return fail(c, 400, "bad_request", "Invalid VPN server")
+  await current(c)!.api.removeVpnServer(type)
+  return c.json({ ok: true })
+})
+
+app.post("/api/vpn/servers/:type/accounts", async (c) => {
+  const type = vpnType(c)
+  const u = type && parseVpnAccountInput(await jsonBody(c), type !== "wireguardvpn")
+  if (!type || !u) return fail(c, 400, "bad_request", "Invalid account")
+  await current(c)!.api.addVpnAccount(type, u)
+  return c.json({ ok: true })
+})
+
+app.put("/api/vpn/servers/:type/accounts/:id", async (c) => {
+  const type = vpnType(c)
+  const id = c.req.param("id")
+  const u = parseVpnAccountInput(await jsonBody(c), false)
+  if (!type || !VPN_ID.test(id) || !u) return fail(c, 400, "bad_request", "Invalid account")
+  await current(c)!.api.modifyVpnAccount(type, id, u)
+  return c.json({ ok: true })
+})
+
+app.delete("/api/vpn/servers/:type/accounts/:id", async (c) => {
+  const type = vpnType(c)
+  const id = c.req.param("id")
+  if (!type || !VPN_ID.test(id)) return fail(c, 400, "bad_request", "Invalid account")
+  await current(c)!.api.removeVpnAccount(type, id)
+  return c.json({ ok: true })
+})
+
+app.delete("/api/vpn/servers/:type/connections/:id", async (c) => {
+  const type = vpnType(c)
+  const id = c.req.param("id")
+  if (!type || !VPN_ID.test(id)) return fail(c, 400, "bad_request", "Invalid connection")
+  await current(c)!.api.disconnectVpn(type, id)
+  return c.json({ ok: true })
+})
+
+app.get("/api/vpn/servers/:type/config", async (c) => {
+  const type = vpnType(c)
+  const account = c.req.query("account")
+  if (!type || (account !== undefined && !VPN_ID.test(account))) return fail(c, 400, "bad_request", "Invalid request")
+  return c.json(await current(c)!.api.vpnConfig(type, account))
+})
+
+app.post("/api/vpn/client/servers", async (c) => {
+  const u = parseVpnClientServerInput(await jsonBody(c), false)
+  if (!u) return fail(c, 400, "bad_request", "Invalid VPN")
+  await current(c)!.api.saveVpnClientServer(u)
+  return c.json({ ok: true })
+})
+
+app.put("/api/vpn/client/servers/:id", async (c) => {
+  const id = c.req.param("id")
+  const u = parseVpnClientServerInput(await jsonBody(c), true)
+  if (!VPN_ID.test(id) || !u) return fail(c, 400, "bad_request", "Invalid VPN")
+  await current(c)!.api.saveVpnClientServer(u, id)
+  return c.json({ ok: true })
+})
+
+app.delete("/api/vpn/client/servers/:id", async (c) => {
+  const id = c.req.param("id")
+  if (!VPN_ID.test(id)) return fail(c, 400, "bad_request", "Invalid VPN")
+  await current(c)!.api.removeVpnClientServer(id)
+  return c.json({ ok: true })
+})
+
+app.put("/api/vpn/client", async (c) => {
+  const u = parseVpnClientUpdate(await jsonBody(c))
+  if (!u) return fail(c, 400, "bad_request", "Invalid VPN setting")
+  await current(c)!.api.setVpnClient(u)
+  return c.json({ ok: true })
+})
+
+// ---- Alerts and weekly report (ntfy, Telegram, webhook) ---------------------
+
+const notifyView = (e: Entry) =>
+  publicNotify(e.memory.notify, { unattended: !!e.pinned, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
+
+app.get("/api/notify", (c) => c.json(notifyView(current(c)!)))
+
+app.put("/api/notify", async (c) => {
+  const e = current(c)!
+  const u = parseNotifyUpdate(await jsonBody(c))
+  const next = u && applyNotifyUpdate(e.memory.notify, u)
+  if (!next) return fail(c, 400, "bad_request", "Invalid alert settings")
+  e.memory.setNotify(next)
+  return c.json(notifyView(e))
+})
+
+app.post("/api/notify/test", async (c) => c.json({ results: await current(c)!.notifier.test() }))
+
+app.post("/api/notify/report", async (c) => {
+  const e = current(c)!
+  return c.json({ results: await e.notifier.report(await snapshot(e)) })
+})
+
+// While alerts are on, read each router every minute even with no dashboard open.
+setInterval(() => {
+  for (const e of entries.values()) {
+    if (e.api.demo || !e.notifier.active() || Date.now() - (e.lastSnapshot ?? 0) < WATCH_EVERY - 5000) continue
+    snapshot(e).catch((err) => console.warn("[watch]", (err as Error).message))
+  }
+}, WATCH_EVERY).unref()
+
+/** DECO_PASSWORD: sign in to DECO_HOST at start, so alerts keep working after a restart. */
+async function pinRouter() {
+  try {
+    const target = await assertRouterHost(DEFAULT_HOST, ALLOW_PUBLIC_HOSTS)
+    const key = `${target}|${createHmac("sha256", PROCESS_KEY).update(DECO_PASSWORD).digest("hex")}`
+    if (entries.get(key)?.pinned) return
+    const api = new RealDecoApi(target, DECO_PASSWORD)
+    await api.login()
+    const entry = makeEntry(api, new RouterMemory(dataFile, target, FORGET_AFTER_DAYS), target)
+    api.setAccount(entry.memory.account ?? DEFAULT_ACCOUNT)
+    entries.set(key, { ...entry, pinned: true })
+    console.log(`[watch] signed in to ${target} with DECO_PASSWORD`)
+  } catch (err) {
+    // A wrong password must not lock the router: try again much later, not in a loop.
+    console.warn(`[watch] could not sign in with DECO_PASSWORD: ${(err as Error).message}; next try in 30 minutes`)
+    setTimeout(pinRouter, 30 * 60_000).unref()
+  }
+}
+if (DECO_PASSWORD) void pinRouter()
 
 // ---- Dashboard-side labels (names and notes the router does not keep) ----
 

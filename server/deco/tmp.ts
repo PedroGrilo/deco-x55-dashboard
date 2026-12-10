@@ -33,7 +33,7 @@
  * opcodes (NICKNAME_SET, CLIENT_LIST_BLOCK, …) use the same framing but are untested.
  */
 import { createHash } from "node:crypto"
-import { inflateSync } from "node:zlib"
+import { unzipSync } from "node:zlib"
 import { Client, type ClientChannel } from "ssh2"
 import { DecoError } from "./common.ts"
 
@@ -47,12 +47,16 @@ const TMP_MAGIC = 0x5a6b7c8d
 const APP_PROTO = 1
 const APP_VER = 2
 const TYPE_PUSH = 2
+/** asks for the next block of a long reply (the app's TYPE_DATA_PULL) */
+const TYPE_PULL = 4
+/** long replies come in blocks of this size; the client pulls each one after the first */
+const PULL_BLOCK = 8156
 
 /** Business opcodes (from the decompiled app's opcode table). */
 export const Op = {
   ALLOC_TOKEN: 1,
   DEVICE_LIST_GET: 16399, // 0x400F
-  CLIENT_LIST_GET: 16405,
+  CLIENT_LIST_GET: 16402,
   // --- writes (framing identical; UNTESTED on hardware — gate behind a no-op probe) ---
   NICKNAME_SET: 16387,
   CLIENT_LIST_BLOCK: 16407,
@@ -114,6 +118,30 @@ export const Op = {
   FW_AUTO_UPDATE_SET: 17023,
   REBOOT_SCHEDULE_GET: 17120,
   REBOOT_SCHEDULE_SET: 17121,
+  // --- mesh management (bodies as the app's beans; see server/deco/mesh.ts) ---
+  DEVICE_LIST_REMOVE: 16418,
+  WIRED_QUICK_MESH_CONFIG_GET: 16555,
+  WIRED_QUICK_MESH_CONFIG_SET: 16556,
+  // --- VPN server and client (bodies as the app's beans; see server/deco/vpn.ts) ---
+  VPN_SERVER_INFO_GET: 17248,
+  VPN_SERVER_ADD: 17250,
+  VPN_SERVER_REMOVE: 17251,
+  VPN_SERVER_MODIFY: 17252,
+  VPN_SERVER_CLIENT_DISCONNECT_SET: 17253,
+  VPN_SERVER_ACCOUNT_ADD: 17254,
+  VPN_SERVER_ACCOUNT_REMOVE: 17255,
+  VPN_SERVER_ACCOUNT_MODIFY: 17256,
+  OPENVPN_CERT_EXPORT_GET: 17257,
+  OPENVPN_CERT_GET: 17258,
+  WIREGUARDVPN_KEY_RENEW: 17259,
+  WIREGUARDVPN_CONFIG_GET: 17261,
+  WIREGUARDVPN_ACCOUNT_DEFAULT_GET: 17262,
+  VPN_CLIENT_INFO_GET: 17264,
+  VPN_CLIENT_INFO_SET: 17265,
+  VPN_CLIENT_SERVER_LIST_GET: 17266,
+  VPN_CLIENT_SERVER_ADD: 17267,
+  VPN_CLIENT_SERVER_REMOVE: 17268,
+  VPN_CLIENT_SERVER_MODIFY: 17269,
 } as const
 
 export interface LocalCredential {
@@ -162,6 +190,18 @@ function buildBusiness(opcode: number, tid: number, body: Buffer): Buffer {
   h.writeUInt32BE(body.length, 12)
   h.writeUInt32BE(0, 16)
   return Buffer.concat([h, body])
+}
+
+/** A pull for the block of `opcode`'s reply that starts at `offset` (no body, like the app's). */
+function buildPull(opcode: number, tid: number, offset: number): Buffer {
+  const h = Buffer.alloc(20)
+  h[0] = APP_PROTO
+  h[1] = APP_VER
+  h.writeUInt16BE(opcode & 0xffff, 2)
+  h[4] = TYPE_PULL
+  h.writeUInt16BE(tid & 0xffff, 6)
+  h.writeUInt32BE(offset, 16)
+  return h
 }
 
 function buildTmpControl(type: number, code = 0): Buffer {
@@ -243,6 +283,8 @@ export interface BusinessReply {
   compressed: boolean
   /** length of the whole body across fragments */
   totalLen: number
+  /** where this fragment's body goes in the whole body */
+  offset: number
   body: Buffer
 }
 function parseBusinessReply(p: Buffer): BusinessReply {
@@ -252,6 +294,7 @@ function parseBusinessReply(p: Buffer): BusinessReply {
     code: p.length >= 6 ? p[5] : -1,
     tid: p.length >= 8 ? p.readUInt16BE(6) : -1,
     totalLen: p.length >= 16 ? p.readUInt32BE(12) : 0,
+    offset: p.length >= 20 ? p.readUInt32BE(16) : 0,
     body: p.length >= 20 ? p.subarray(20) : Buffer.alloc(0),
   }
 }
@@ -318,24 +361,37 @@ export class TmpClient {
 
   /** Send one business op and await its reply. `body` is JSON-encoded (null => empty). */
   async request(opcode: number, body: unknown): Promise<BusinessReply> {
+    const wait = 10_000
     if (!this.stream || !this.reader) throw new TmpError("tmp_not_connected")
     const payload = body == null ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body), "utf8")
-    this.stream.write(buildTmpData(buildBusiness(opcode, this.tid++, payload)))
-    const first = await this.nextData()
-    // Long replies arrive in several fragments, each with its own business header.
-    const parts = [first.body]
-    let got = first.body.length
-    while (got < first.totalLen) {
-      const more = await this.nextData()
-      parts.push(more.body)
-      got += more.body.length
+    const tid = this.tid++
+    this.stream.write(buildTmpData(buildBusiness(opcode, tid, payload)))
+    const first = await this.nextData(wait)
+    const total = first.totalLen
+    if (first.body.length >= total) return first
+    // Long replies come in blocks of PULL_BLOCK bytes: the first arrives on its own, the client pulls
+    // each next one (seen on the X55's client list). A block may itself arrive in several fragments.
+    const whole = Buffer.alloc(total)
+    let got = 0
+    const take = (r: BusinessReply) => {
+      const at = r.offset > 0 ? r.offset : got
+      if (at + r.body.length > total) throw new TmpError("tmp_bad_fragment")
+      r.body.copy(whole, at)
+      got += r.body.length
     }
-    return { ...first, body: Buffer.concat(parts) }
+    take(first)
+    while (got < total) {
+      if (got % PULL_BLOCK === 0) this.stream.write(buildTmpData(buildPull(opcode, tid, got)))
+      const more = await this.nextData(wait)
+      if (!more.body.length) throw new TmpError("tmp_bad_fragment")
+      take(more)
+    }
+    return { ...first, body: whole }
   }
 
-  private async nextData(): Promise<BusinessReply> {
+  private async nextData(timeoutMs: number): Promise<BusinessReply> {
     for (;;) {
-      const pkt = await this.reader!.next(10_000)
+      const pkt = await this.reader!.next(timeoutMs)
       if (pkt.type === 5) return parseBusinessReply(pkt.payload)
       // anything else (keep-alives, acks) carries no reply
     }
@@ -353,7 +409,7 @@ export class TmpClient {
     let text = ""
     if (r.body.length) {
       try {
-        text = (r.compressed ? inflateSync(r.body) : r.body).toString("utf8")
+        text = (r.compressed ? unzipSync(r.body) : r.body).toString("utf8")
       } catch {
         text = r.body.toString("utf8")
       }
@@ -507,7 +563,14 @@ export class TmpChannel {
         throw new DecoError("tmp_unreachable", `Could not open the router's local control channel: ${(err as Error).message}`, 502)
       }
       this.verified = true
-      return await fn(client)
+      try {
+        return await fn(client)
+      } catch (err) {
+        if (err instanceof Error && err.message === "timeout waiting for TMP packet") {
+          throw new DecoError("tmp_timeout", "The Deco took too long to answer over its local app channel", 504)
+        }
+        throw err
+      }
     } finally {
       client.close()
     }

@@ -195,6 +195,10 @@ All options are environment variables (set them in `docker-compose.yml`).
 | `FORGET_AFTER_DAYS` | `30` | Drop remembered offline clients after this many days; `0` keeps them. |
 | `UPDATE_CHECK` | `true` | Check GitHub every few hours for a newer release and show a notice in the dashboard; only the public tag list is fetched. |
 | `DECO_PARALLEL` | `4` | Router requests sent at once; `1` sends them one by one. |
+| `DECO_PASSWORD` | *(empty)* | Router password (the TP-Link account password). Only needed so alerts keep working after the container restarts with nobody signed in; without it, the server watches the router from the first sign-in until it restarts. It is kept in memory only. |
+| `TZ` | `UTC` in Docker | Time zone of the server, e.g. `Europe/Lisbon`. The weekly report is sent at its chosen hour in this zone, and alert times are written in it. |
+
+**Alerts.** On the System page you can send alerts to [ntfy](https://ntfy.sh), Telegram or a webhook (a JSON `POST` with `event`, `title`, `message`, `time` and `router`): a new device on the network, a Deco offline for more than 3 minutes, the internet back after an outage, and a weekly report. Channel settings and tokens are stored in `DATA_DIR`. While alerts are on, the server reads the router every minute even with no dashboard open.
 
 Latency, events and per-client traffic are computed by the dashboard from consecutive readings (the Deco has no API for them) and start over when the container restarts. Custom names, notes and previously seen clients are stored by the dashboard in `DATA_DIR`, so they survive restarts and are shared by every browser.
 

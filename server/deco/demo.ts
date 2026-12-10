@@ -53,13 +53,34 @@ import type {
   MaintenanceSettings,
   RebootSchedule,
   RebootScheduleUpdate,
+  ClientMesh,
+  ClientMeshUpdate,
+  MeshSettings,
+  RoomUpdate,
+  VpnAccountInput,
+  VpnClientServer,
+  VpnClientServerInput,
+  VpnClientSettings,
+  VpnClientUpdate,
+  VpnServer,
+  VpnServerInput,
+  VpnState,
+  VpnType,
 } from "../../shared/types.ts"
+import { VPN_TYPES, parseWgConf } from "../../shared/vpn.ts"
 import { autoUpdateEnd } from "../../shared/maintenance.ts"
 import { dhcpProblem, hostRange, inSubnet, intToIp, ipToInt, lanProblem, subnetOf } from "../../shared/network.ts"
 import { timezoneOffset } from "../../shared/timezones.ts"
 import { DecoError, sleep, type DecoApi } from "./common.ts"
 import { isOpenMode } from "../../shared/wifi.ts"
 import { QOS_MODES_V2 } from "../../shared/qos.ts"
+
+/** Room names as the demo shows them (the real router gives the room key, e.g. "living room"). */
+const DEMO_ROOMS: Record<string, string> = {
+  living_room: "Sala", bedroom: "Quarto", master_bedroom: "Suite", office: "Escritório", kitchen: "Cozinha", hallway: "Corredor",
+  study: "Estúdio", study_room: "Sala de estudo", basement: "Cave", garage: "Garagem", family_room: "Sala de estar",
+  garden: "Jardim", front_door: "Entrada", back_yard: "Quintal",
+}
 
 /** Fake router used when logging in with host "demo" — handy to try the UI. */
 export class DemoDecoApi implements DecoApi {
@@ -83,12 +104,12 @@ export class DemoDecoApi implements DecoApi {
   private job: FirmwareJob = { phase: "idle", progress: 0 }
   private nodes: DecoNode[] = [
     {
-      mac: "50-91-E3-AA-10-01", ip: "192.168.1.254", model: "X55 3.0", name: "Sala", role: "master", online: true,
+      mac: "50-91-E3-AA-10-01", ip: "192.168.1.254", model: "X55 3.0", name: "Sala", room: "living_room", role: "master", online: true,
       internetOnline: true, hardwareVersion: "3.0", firmwareVersion: "1.3.2 Build 20250312 Rel. 55712",
       signal: {}, backhaul: [], clientCount: 0,
     },
     {
-      mac: "50-91-E3-AA-10-02", ip: "192.168.1.137", model: "X55 3.0", name: "Escritório", role: "slave", online: true,
+      mac: "50-91-E3-AA-10-02", ip: "192.168.1.137", model: "X55 3.0", name: "Escritório", room: "office", role: "slave", online: true,
       internetOnline: true, hardwareVersion: "3.0", firmwareVersion: "1.3.2 Build 20250312 Rel. 55712",
       signal: { band2_4: "good", band5: "good" }, backhaul: ["band5"], parentMac: "50-91-E3-AA-10-01", clientCount: 0,
       newVersion: "1.4.0 Build 20260801 Rel. 61203",
@@ -752,6 +773,199 @@ export class DemoDecoApi implements DecoApi {
 
   async setAutoUpdate(u: AutoUpdateUpdate) {
     this.autoUpdate = { enable: u.enable, start: u.start, end: autoUpdateEnd(u.start) }
+  }
+
+  // ---- Mesh management ----
+
+  private wiredAutoAdd = true
+  /** MAC -> mesh settings for clients that differ from the defaults (roaming on, any Deco) */
+  private clientMeshes = new Map<string, { roaming: boolean; preferredNode: string | null }>()
+
+  async setNodeRoom(mac: string, u: RoomUpdate) {
+    const n = this.nodes.find((x) => x.mac === mac)
+    if (!n) throw new DecoError("not_found", "That Deco is not in the network", 404)
+    n.room = u.room
+    n.name = u.room === "custom" ? u.custom! : (DEMO_ROOMS[u.room] ?? u.room.replace(/_/g, " "))
+  }
+
+  async removeNode(mac: string) {
+    const n = this.nodes.find((x) => x.mac === mac)
+    if (!n) throw new DecoError("not_found", "That Deco is not in the network", 404)
+    if (n.role === "master") throw new DecoError("main_deco", "The main Deco cannot be removed from here", 409)
+    this.nodes = this.nodes.filter((x) => x.mac !== mac)
+    for (const c of this.clients) if (c.nodeMac === mac) c.nodeMac = this.nodes[0]?.mac
+  }
+
+  async mesh(): Promise<MeshSettings> {
+    await this.login()
+    if (!this.account) return { status: "needs_account", wiredAutoAdd: null }
+    return { status: "ready", account: this.account, wiredAutoAdd: this.wiredAutoAdd }
+  }
+
+  async setWiredAutoAdd(enable: boolean) {
+    this.wiredAutoAdd = enable
+  }
+
+  async clientMesh(mac: string): Promise<ClientMesh> {
+    await this.login()
+    if (!this.account) return { status: "needs_account", roaming: null }
+    const c = this.clients.find((x) => x.mac === mac && x.online)
+    if (!c) return { status: "not_found", account: this.account, roaming: null }
+    const m = this.clientMeshes.get(mac) ?? { roaming: true, preferredNode: null }
+    // Like the real router: wired clients have no mesh switch.
+    return { status: "ready", account: this.account, roaming: c.wired ? null : m.roaming, ...(c.wired ? {} : { preferredNode: m.preferredNode }) }
+  }
+
+  // ---- VPN ----
+
+  private vpnIds = 100
+  private vpnServers: VpnServer[] = [
+    {
+      type: "wireguardvpn", name: "WireGuard VPN", enable: true, access: "internet", tunnelIp: "10.5.5.1/32", listenPort: 51820, allowDns: true, keepAlive: 25,
+      publicKey: "kXv1Jx3s0v7mH0QvW1cFz8Qe0Tnq3pVb6m2yYdL4bGs=",
+      accounts: [{ id: "1", username: "telemovel", clientAddress: "10.5.5.2/32" }, { id: "2", username: "portatil", clientAddress: "10.5.5.3/32" }],
+      connections: [{ id: "7", account: "telemovel", ip: "10.5.5.2", remoteIp: "85.243.17.9" }],
+      maxAccounts: 16, maxClients: 10,
+    },
+  ]
+  private vpnClientServers: VpnClientServer[] = [
+    { id: "s1", type: "wireguardvpn", name: "VPN do escritório", address: "vpn.example.com:51820", status: "disconnected" },
+    { id: "s2", type: "openvpn", name: "OpenVPN", address: "", status: "disconnected", filename: "client.ovpn" },
+  ]
+  private vpnClient: VpnClientSettings = { enable: false, killSwitch: false, serverId: "s1", scope: "list", clients: ["A4-83-E7-11-2F-5D"] }
+
+  async vpn(): Promise<VpnState> {
+    await this.login()
+    if (!this.account) return { status: "needs_account", server: null, client: null }
+    const servers = structuredClone(this.vpnServers).sort((a, b) => VPN_TYPES.indexOf(a.type) - VPN_TYPES.indexOf(b.type))
+    const settings = structuredClone(this.vpnClient)
+    const clientServers = structuredClone(this.vpnClientServers).map((x) => ({ ...x, status: settings.enable && x.id === settings.serverId ? "connected" : "disconnected" }))
+    return {
+      status: "ready",
+      account: this.account,
+      server: { address: "85.244.31.118", servers, available: VPN_TYPES.filter((t) => !servers.some((x) => x.type === t)) },
+      client: { settings, servers: clientServers, maxServers: 6 },
+    }
+  }
+
+  private demoServer(type: VpnType) {
+    const v = this.vpnServers.find((x) => x.type === type)
+    if (!v) throw new DecoError("not_found", "That VPN server no longer exists", 404)
+    return v
+  }
+
+  async saveVpnServer(u: VpnServerInput, isNew: boolean) {
+    const cur = this.vpnServers.find((x) => x.type === u.type)
+    if (isNew && cur) throw new DecoError("vpn_exists", "There is already a server for that protocol", 409)
+    if (!isNew && !cur) throw new DecoError("not_found", "That VPN server no longer exists", 404)
+    const { psk: _psk, ...fields } = u
+    const next: VpnServer = {
+      ...(cur ?? { enable: true, accounts: [], connections: [], maxAccounts: u.type === "openvpn" ? 0 : 16, maxClients: 10 }),
+      ...fields,
+      name: u.name.trim() || { openvpn: "OpenVPN", wireguardvpn: "WireGuard VPN", pptpvpn: "PPTP", l2tpvpn: "L2TP" }[u.type],
+      ...(u.type === "wireguardvpn" && !cur ? { publicKey: "kXv1Jx3s0v7mH0QvW1cFz8Qe0Tnq3pVb6m2yYdL4bGs=" } : {}),
+    }
+    this.vpnServers = [...this.vpnServers.filter((x) => x.type !== u.type), next]
+  }
+
+  async setVpnServerEnabled(type: VpnType, enable: boolean) {
+    const v = this.demoServer(type)
+    v.enable = enable
+    if (!enable) v.connections = []
+  }
+
+  async removeVpnServer(type: VpnType) {
+    this.demoServer(type)
+    this.vpnServers = this.vpnServers.filter((x) => x.type !== type)
+  }
+
+  async addVpnAccount(type: VpnType, u: VpnAccountInput) {
+    const v = this.demoServer(type)
+    if (v.accounts.length >= v.maxAccounts) throw new DecoError("vpn_accounts_full", "No room for more accounts", 409)
+    if (v.accounts.some((a) => a.username === u.username)) throw new DecoError("vpn_username_taken", "That username is already in use", 409)
+    const used = new Set(v.accounts.map((a) => a.clientAddress))
+    let n = 2
+    while (used.has(`10.5.5.${n}/32`)) n++
+    v.accounts.push({ id: String(this.vpnIds++), username: u.username, ...(type === "wireguardvpn" ? { clientAddress: `10.5.5.${n}/32` } : {}) })
+  }
+
+  async modifyVpnAccount(type: VpnType, id: string, u: VpnAccountInput) {
+    const a = this.demoServer(type).accounts.find((x) => x.id === id)
+    if (!a) throw new DecoError("not_found", "That account no longer exists", 404)
+    a.username = u.username
+  }
+
+  async removeVpnAccount(type: VpnType, id: string) {
+    const v = this.demoServer(type)
+    v.accounts = v.accounts.filter((x) => x.id !== id)
+  }
+
+  async disconnectVpn(type: VpnType, connId: string) {
+    const v = this.demoServer(type)
+    v.connections = v.connections.filter((x) => x.id !== connId)
+  }
+
+  async vpnConfig(type: VpnType, accountId?: string) {
+    const v = this.demoServer(type)
+    if (type === "openvpn") {
+      await sleep(1500)
+      return { filename: "OpenVPN-Config.ovpn", text: `# demo\nclient\ndev tun\nproto ${v.protocol ?? "udp"}\nremote 85.244.31.118 ${v.port ?? 1194}\n` }
+    }
+    const a = v.accounts.find((x) => x.id === accountId)
+    if (type !== "wireguardvpn" || !a) throw new DecoError("bad_request", "Pick a WireGuard peer", 400)
+    return {
+      filename: `${a.username}.conf`,
+      text: `[Interface]\nPrivateKey = (demo)\nAddress = ${a.clientAddress}\nDNS = 10.5.5.1\n\n[Peer]\nPublicKey = ${v.publicKey}\nAllowedIPs = 0.0.0.0/0\nEndpoint = 85.244.31.118:${v.listenPort}\nPersistentKeepalive = ${v.keepAlive}\n`,
+    }
+  }
+
+  async saveVpnClientServer(u: VpnClientServerInput, id?: string) {
+    const cur = id ? this.vpnClientServers.find((x) => x.id === id) : undefined
+    if (id && !cur) throw new DecoError("not_found", "That VPN no longer exists", 404)
+    if (!id && this.vpnClientServers.length >= 6) throw new DecoError("vpn_servers_full", "No room for more VPNs", 409)
+    const wg = u.wgConf ? parseWgConf(u.wgConf) : null
+    const next: VpnClientServer = {
+      id: cur?.id ?? `s${this.vpnIds++}`,
+      type: u.type,
+      name: u.name.trim() || { openvpn: "OpenVPN", wireguardvpn: "WireGuard VPN", pptpvpn: "PPTP", l2tpvpn: "L2TP" }[u.type],
+      address: wg ? `${wg.endpointHost}:${wg.endpointPort}` : (u.address ?? cur?.address ?? ""),
+      status: "disconnected",
+      ...(u.username ? { username: u.username } : {}),
+      ...(u.encryption ? { encryption: u.encryption } : {}),
+      ...(u.filename ? { filename: u.filename } : cur?.filename ? { filename: cur.filename } : {}),
+    }
+    this.vpnClientServers = cur ? this.vpnClientServers.map((x) => (x.id === id ? next : x)) : [...this.vpnClientServers, next]
+  }
+
+  async removeVpnClientServer(id: string) {
+    if (this.vpnClient.enable && this.vpnClient.serverId === id) throw new DecoError("vpn_in_use", "Turn the VPN off before removing the server it uses", 409)
+    this.vpnClientServers = this.vpnClientServers.filter((x) => x.id !== id)
+    if (this.vpnClient.serverId === id) this.vpnClient.serverId = null
+  }
+
+  async setVpnClient(u: VpnClientUpdate) {
+    const c = this.vpnClient
+    if (u.serverId !== undefined) {
+      if (!this.vpnClientServers.some((x) => x.id === u.serverId)) throw new DecoError("not_found", "That VPN no longer exists", 404)
+      c.serverId = u.serverId
+    }
+    if (u.enable !== undefined) {
+      if (u.enable && !c.serverId) throw new DecoError("bad_request", "Pick a VPN first", 400)
+      c.enable = u.enable
+    }
+    if (u.killSwitch !== undefined) c.killSwitch = u.killSwitch
+    if (u.scope !== undefined) c.scope = u.scope
+    if (u.add?.length) c.clients = [...new Set([...c.clients, ...u.add])]
+    if (u.remove?.length) c.clients = c.clients.filter((m) => !u.remove!.includes(m))
+  }
+
+  async setClientMesh(mac: string, u: ClientMeshUpdate) {
+    const c = this.clients.find((x) => x.mac === mac && x.online)
+    if (!c) throw new DecoError("client_offline", "This client is not connected right now", 409)
+    if (u.preferredNode && !this.nodes.some((n) => n.mac === u.preferredNode)) throw new DecoError("not_found", "That Deco is not in the network", 404)
+    const m = { ...(this.clientMeshes.get(mac) ?? { roaming: true, preferredNode: null }), ...u } as { roaming: boolean; preferredNode: string | null }
+    this.clientMeshes.set(mac, m)
+    if (m.preferredNode) c.nodeMac = m.preferredNode
   }
 
   async raw(path: string, payload: unknown) {

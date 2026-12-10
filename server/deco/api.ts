@@ -43,6 +43,16 @@ import type {
   AutoUpdateUpdate,
   MaintenanceSettings,
   RebootScheduleUpdate,
+  ClientMesh,
+  ClientMeshUpdate,
+  MeshSettings,
+  RoomUpdate,
+  VpnAccountInput,
+  VpnClientServerInput,
+  VpnClientUpdate,
+  VpnServerInput,
+  VpnState,
+  VpnType,
 } from "../../shared/types.ts"
 import { dhcpProblem, inSubnet, lanProblem } from "../../shared/network.ts"
 import { timezoneOffset } from "../../shared/timezones.ts"
@@ -66,6 +76,8 @@ import { Op, TmpChannel, type TmpClient } from "./tmp.ts"
 import { SPEEDTEST_START_PARAMS, SPEEDTEST_TIMEOUT_MS, bandwidthParams, mapBandwidth, mapQosMode, mapSpeedTest, priorityParams, qosModeParams, speedTestPhase } from "./qos.ts"
 import { addParams, mapParental, modifyParams, pauseParams, removeParams } from "./parental.ts"
 import { autoUpdateParams, mapAutoUpdate, mapRebootSchedule, rebootScheduleParams } from "./maintenance.ts"
+import { accountBean, clientInfoParams, clientServerParams, enableParams, mapClient as mapVpnClient, mapServerInfo, ovpnFromCert, rawClientServer, rawServer, serverParams, vpnError, wgKeys } from "./vpn.ts"
+import { deviceIdOf, findClient, mapWiredAutoAdd, preferredNodeOf, preferredParams, removeParams as removeNodeParams, roamingParams, roleOf, roomParams } from "./mesh.ts"
 import { EMPTY_WIFI_ADVANCED, channelParams, guestParams, ledParams, mapWifiAdvanced, securityParams, wifiParams, wifiScheduleParams, type RawWifiAdvanced } from "./wifi.ts"
 
 export { sleep, type DecoApi }
@@ -117,6 +129,9 @@ function mapPortForward(r: Raw): PortForward {
   }
 }
 
+/** luci gives the room as "Office" or "Living Room"; TMP and the room dialog use "office" / "living_room". */
+const roomKey = (v: unknown) => (typeof v === "string" && /^[A-Za-z][A-Za-z _]*$/.test(v) ? v.trim().toLowerCase().replace(/\s+/g, "_") : b64(v))
+
 function mapNode(d: Raw): DecoNode {
   const name = b64(d.custom_nickname) || b64(d.nickname) || d.device_model || "Deco"
   return {
@@ -134,6 +149,7 @@ function mapNode(d: Raw): DecoNode {
     parentMac: d.parent_device_id ? normMac(d.parent_device_id) : undefined,
     clientCount: 0,
     newVersion: d.need_to_upgrade || (d.new_version && d.new_version !== d.software_ver) ? String(d.new_version || "") || undefined : undefined,
+    ...(d.nickname ? { room: roomKey(d.nickname) } : {}),
   }
 }
 
@@ -726,7 +742,8 @@ export class RealDecoApi implements DecoApi {
     try {
       return await this.tmp.run(fn)
     } catch (err) {
-      if (err instanceof DecoError) throw err
+      // A timeout mid-change is "no reply" (it may have applied), not a refusal.
+      if (err instanceof DecoError && err.key !== "tmp_timeout") throw err
       throw new DecoError("router_no_reply", "The router stopped answering; the change may still have been applied", 504)
     } finally {
       this.net = undefined
@@ -1052,6 +1069,197 @@ export class RealDecoApi implements DecoApi {
     await this.netChange(async (c) => {
       await this.need(c, Op.FW_AUTO_UPDATE_GET)
       await c.call(Op.FW_AUTO_UPDATE_SET, autoUpdateParams(u))
+    })
+  }
+
+  // ---- Mesh management (TMP; requests built like the Deco app's screens, see mesh.ts) ----
+
+  private async deviceId(c: TmpClient, mac: string): Promise<{ id: string; role?: string }> {
+    const list = await this.need(c, Op.DEVICE_LIST_GET)
+    const id = deviceIdOf(list, mac)
+    if (!id) throw new DecoError("not_found", "That Deco is not in the network", 404)
+    return { id, role: roleOf(list, mac) }
+  }
+
+  async setNodeRoom(mac: string, u: RoomUpdate) {
+    await this.netChange(async (c) => {
+      const { id } = await this.deviceId(c, mac)
+      await c.call(Op.NICKNAME_SET, roomParams(id, u))
+    })
+  }
+
+  /** Satellites only: taking the main Deco out resets it and the network loses the Internet. */
+  async removeNode(mac: string) {
+    await this.netChange(async (c) => {
+      const { id, role } = await this.deviceId(c, mac)
+      if (role === "master") throw new DecoError("main_deco", "The main Deco cannot be removed from here", 409)
+      await c.call(Op.DEVICE_LIST_REMOVE, removeNodeParams(id))
+    })
+  }
+
+  async mesh(): Promise<MeshSettings> {
+    const account = this.tmp.account
+    if (!account) return { status: "needs_account", wiredAutoAdd: null }
+    const r = await this.tmp.run((c) => this.get(c, Op.WIRED_QUICK_MESH_CONFIG_GET))
+    return { status: "ready", account, wiredAutoAdd: mapWiredAutoAdd(r) }
+  }
+
+  async setWiredAutoAdd(enable: boolean) {
+    await this.netChange(async (c) => {
+      await this.need(c, Op.WIRED_QUICK_MESH_CONFIG_GET)
+      await c.call(Op.WIRED_QUICK_MESH_CONFIG_SET, { enable })
+    })
+  }
+
+  async clientMesh(mac: string): Promise<ClientMesh> {
+    const account = this.tmp.account
+    if (!account) return { status: "needs_account", roaming: null }
+    const [clients, devices] = await this.tmp.run(async (c) => [await this.get(c, Op.CLIENT_LIST_GET), await this.get(c, Op.DEVICE_LIST_GET)])
+    const client = findClient(clients, mac)
+    if (!client) return { status: "not_found", account, roaming: null }
+    const preferred = preferredNodeOf(client, devices)
+    return {
+      status: "ready",
+      account,
+      roaming: typeof client.client_mesh === "boolean" ? client.client_mesh : null,
+      ...(preferred !== undefined ? { preferredNode: preferred } : {}),
+    }
+  }
+
+  async setClientMesh(mac: string, u: ClientMeshUpdate) {
+    await this.netChange(async (c) => {
+      const client = findClient(await this.need(c, Op.CLIENT_LIST_GET), mac)
+      if (!client) throw new DecoError("client_offline", "This client is not connected right now", 409)
+      if (u.roaming !== undefined) await c.call(Op.CLIENT_LIST_SET, roamingParams(client, u.roaming))
+      if (u.preferredNode !== undefined) {
+        const id = u.preferredNode ? (await this.deviceId(c, u.preferredNode)).id : null
+        // read again: the roaming change above may have touched the same bean
+        const fresh = u.roaming !== undefined ? findClient(await this.need(c, Op.CLIENT_LIST_GET), mac) ?? client : client
+        await c.call(Op.CLIENT_LIST_SET, preferredParams(fresh, id))
+      }
+    })
+  }
+
+  // ---- VPN server and client (TMP; requests built like the Deco app's screens, see vpn.ts) ----
+
+  async vpn(): Promise<VpnState> {
+    const account = this.tmp.account
+    if (!account) return { status: "needs_account", server: null, client: null }
+    const [info, client, clientServers] = await this.tmp.run(async (c) => [
+      await this.get(c, Op.VPN_SERVER_INFO_GET),
+      await this.get(c, Op.VPN_CLIENT_INFO_GET),
+      await this.get(c, Op.VPN_CLIENT_SERVER_LIST_GET),
+    ])
+    return { status: "ready", account, server: mapServerInfo(info), client: mapVpnClient(client, clientServers) }
+  }
+
+  /** A VPN write: like netChange, with the Deco's VPN error codes turned into messages. */
+  private vpnChange<T>(fn: (c: TmpClient) => Promise<T>) {
+    return this.netChange(fn).catch(vpnError)
+  }
+
+  async saveVpnServer(u: VpnServerInput, isNew: boolean) {
+    await this.vpnChange(async (c) => {
+      const info = await this.need(c, Op.VPN_SERVER_INFO_GET)
+      const cur = rawServer(info, u.type)
+      if (isNew && cur) throw new DecoError("vpn_exists", "There is already a server for that protocol", 409)
+      if (!isNew && !cur) throw new DecoError("not_found", "That VPN server no longer exists", 404)
+      let keys = u.type === "wireguardvpn" ? wgKeys(info) : {}
+      if (u.type === "wireguardvpn" && !keys.private_key) keys = (await this.need(c, Op.WIREGUARDVPN_KEY_RENEW)) as typeof keys
+      await c.call(isNew ? Op.VPN_SERVER_ADD : Op.VPN_SERVER_MODIFY, serverParams(u, cur, keys))
+    })
+  }
+
+  private async vpnServer(c: TmpClient, type: VpnType) {
+    const cur = rawServer(await this.need(c, Op.VPN_SERVER_INFO_GET), type)
+    if (!cur) throw new DecoError("not_found", "That VPN server no longer exists", 404)
+    return cur
+  }
+
+  async setVpnServerEnabled(type: VpnType, enable: boolean) {
+    await this.vpnChange(async (c) => c.call(Op.VPN_SERVER_MODIFY, enableParams(await this.vpnServer(c, type), enable)))
+  }
+
+  async removeVpnServer(type: VpnType) {
+    await this.vpnChange(async (c) => {
+      await this.vpnServer(c, type)
+      await c.call(Op.VPN_SERVER_REMOVE, { type })
+    })
+  }
+
+  async addVpnAccount(type: VpnType, u: VpnAccountInput) {
+    await this.vpnChange(async (c) => {
+      await this.vpnServer(c, type)
+      const def = type === "wireguardvpn" ? await this.get(c, Op.WIREGUARDVPN_ACCOUNT_DEFAULT_GET) : null
+      await c.call(Op.VPN_SERVER_ACCOUNT_ADD, { type, account_list: [accountBean(type, u, def)] })
+    })
+  }
+
+  async modifyVpnAccount(type: VpnType, id: string, u: VpnAccountInput) {
+    await this.vpnChange(async (c) => {
+      const cur = ((await this.vpnServer(c, type)).account_list ?? []).find((a: Raw) => String(a.id) === id)
+      if (!cur) throw new DecoError("not_found", "That account no longer exists", 404)
+      // The stored bean with the new name (and password): a WireGuard peer keeps its addresses, a login its old password.
+      const bean = { ...cur, username: toB64(u.username), ...(u.password !== undefined && type !== "wireguardvpn" ? { password: toB64(u.password) } : {}) }
+      await c.call(Op.VPN_SERVER_ACCOUNT_MODIFY, { type, account_list: [bean] })
+    })
+  }
+
+  async removeVpnAccount(type: VpnType, id: string) {
+    await this.vpnChange(async (c) => {
+      const r = await c.call<Raw>(Op.VPN_SERVER_ACCOUNT_REMOVE, { type, account_list: [id] })
+      const code = Array.isArray(r?.account_list) ? r.account_list[0]?.error_code : 0
+      if (code) vpnError(new DecoError("router_error", `The Deco refused (${code})`, 409, code, { code }))
+    })
+  }
+
+  async disconnectVpn(type: VpnType, connId: string) {
+    await this.vpnChange((c) => c.call(Op.VPN_SERVER_CLIENT_DISCONNECT_SET, { type, conn_id: connId }))
+  }
+
+  /** OpenVPN: asks the Deco to make the client file, then polls for it like the app (3 s, at most 3 min). */
+  async vpnConfig(type: VpnType, accountId?: string): Promise<{ filename: string; text: string }> {
+    return this.tmp.run(async (c) => {
+      if (type === "wireguardvpn") {
+        if (!accountId) throw new DecoError("bad_request", "Pick a WireGuard peer", 400)
+        const peer = ((await this.vpnServer(c, type)).account_list ?? []).find((a: Raw) => String(a.id) === accountId)
+        const conf = await c.call<Raw>(Op.WIREGUARDVPN_CONFIG_GET, { account_id: accountId })
+        if (typeof conf?.config !== "string" || !conf.config) throw new DecoError("not_supported", "The Deco gave no configuration for that peer", 409)
+        const name = (b64(peer?.username) || "peer").replace(/[^\w.-]+/g, "_")
+        return { filename: `${name}.conf`, text: conf.config }
+      }
+      if (type !== "openvpn") throw new DecoError("bad_request", "Only OpenVPN and WireGuard have a client file", 400)
+      await c.call(Op.OPENVPN_CERT_EXPORT_GET, null)
+      const deadline = Date.now() + 180_000
+      for (;;) {
+        const text = ovpnFromCert(await this.get(c, Op.OPENVPN_CERT_GET))
+        if (text) return { filename: "OpenVPN-Config.ovpn", text }
+        if (Date.now() > deadline) throw new DecoError("vpn_config_timeout", "The Deco took too long to make the OpenVPN file", 504)
+        await sleep(3000)
+      }
+    })
+  }
+
+  async saveVpnClientServer(u: VpnClientServerInput, id?: string) {
+    await this.vpnChange(async (c) => {
+      const cur = id ? rawClientServer(await this.need(c, Op.VPN_CLIENT_SERVER_LIST_GET), id) : undefined
+      if (id && !cur) throw new DecoError("not_found", "That VPN no longer exists", 404)
+      if (cur && cur.type !== u.type) throw new DecoError("bad_request", "The protocol of a saved VPN cannot change", 400)
+      await c.call(id ? Op.VPN_CLIENT_SERVER_MODIFY : Op.VPN_CLIENT_SERVER_ADD, clientServerParams(u, cur, id))
+    })
+  }
+
+  async removeVpnClientServer(id: string) {
+    await this.vpnChange(async (c) => {
+      const r = await c.call<Raw>(Op.VPN_CLIENT_SERVER_REMOVE, { vpn_server_list: [id] })
+      const code = Array.isArray(r?.vpn_server_list) ? r.vpn_server_list[0]?.error_code : 0
+      if (code) vpnError(new DecoError("router_error", `The Deco refused (${code})`, 409, code, { code }))
+    })
+  }
+
+  async setVpnClient(u: VpnClientUpdate) {
+    await this.vpnChange(async (c) => {
+      for (const params of clientInfoParams(u)) await c.call(Op.VPN_CLIENT_INFO_SET, params)
     })
   }
 

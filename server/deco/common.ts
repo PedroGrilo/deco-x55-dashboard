@@ -33,6 +33,16 @@ import type {
   AutoUpdateUpdate,
   MaintenanceSettings,
   RebootScheduleUpdate,
+  ClientMesh,
+  ClientMeshUpdate,
+  MeshSettings,
+  RoomUpdate,
+  VpnAccountInput,
+  VpnClientServerInput,
+  VpnClientUpdate,
+  VpnServerInput,
+  VpnState,
+  VpnType,
 } from "../../shared/types.ts"
 
 // Shared by the real router, the demo router and the static (browser-only) demo build: no Node imports here.
@@ -122,6 +132,28 @@ export interface DecoApi {
   maintenance(): Promise<MaintenanceSettings>
   setRebootSchedule(u: RebootScheduleUpdate): Promise<void>
   setAutoUpdate(u: AutoUpdateUpdate): Promise<void>
+  /** the room a Deco is in, as the Deco app names it */
+  setNodeRoom(mac: string, u: RoomUpdate): Promise<void>
+  /** takes a satellite out of the network (it goes back to factory settings) */
+  removeNode(mac: string): Promise<void>
+  mesh(): Promise<MeshSettings>
+  setWiredAutoAdd(enable: boolean): Promise<void>
+  clientMesh(mac: string): Promise<ClientMesh>
+  setClientMesh(mac: string, u: ClientMeshUpdate): Promise<void>
+  /** the Deco's VPN server and its VPN client */
+  vpn(): Promise<VpnState>
+  saveVpnServer(u: VpnServerInput, isNew: boolean): Promise<void>
+  setVpnServerEnabled(type: VpnType, enable: boolean): Promise<void>
+  removeVpnServer(type: VpnType): Promise<void>
+  addVpnAccount(type: VpnType, u: VpnAccountInput): Promise<void>
+  modifyVpnAccount(type: VpnType, id: string, u: VpnAccountInput): Promise<void>
+  removeVpnAccount(type: VpnType, id: string): Promise<void>
+  disconnectVpn(type: VpnType, connId: string): Promise<void>
+  /** OpenVPN: the .ovpn file for clients; WireGuard: one peer's .conf */
+  vpnConfig(type: VpnType, accountId?: string): Promise<{ filename: string; text: string }>
+  saveVpnClientServer(u: VpnClientServerInput, id?: string): Promise<void>
+  removeVpnClientServer(id: string): Promise<void>
+  setVpnClient(u: VpnClientUpdate): Promise<void>
   raw(path: string, payload: unknown): Promise<unknown>
   rawTmp(opcode: number, params: unknown): Promise<unknown>
   logout(): Promise<void>

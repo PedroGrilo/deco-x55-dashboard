@@ -27,6 +27,8 @@ export interface DecoNode {
   routerName?: string
   /** free-text note kept by the dashboard */
   note?: string
+  /** the room the Deco app has it in (e.g. "living_room", "custom") */
+  room?: string
 }
 
 export interface Client {
@@ -739,4 +741,225 @@ export interface MaintenanceSettings {
   /** null when the router did not answer (not offered by this model) */
   reboot: RebootSchedule | null
   autoUpdate: AutoUpdateSettings | null
+}
+
+// ---- VPN (server on the Deco, and the Deco as a client of another VPN) ----
+
+/** The Deco app's protocol names, as the router uses them. */
+export type VpnType = "openvpn" | "wireguardvpn" | "pptpvpn" | "l2tpvpn"
+
+/** A login on the Deco's VPN server (PPTP / L2TP), or a WireGuard peer. */
+export interface VpnAccount {
+  id: string
+  /** PPTP / L2TP login; a WireGuard peer's name */
+  username: string
+  /** WireGuard: the peer's tunnel address, e.g. 10.5.5.2/32 */
+  clientAddress?: string
+}
+
+/** Someone connected to the Deco's VPN server right now. */
+export interface VpnConnection {
+  id: string
+  account: string
+  ip: string
+  remoteIp: string
+}
+
+export interface VpnServer {
+  type: VpnType
+  name: string
+  enable: boolean
+  /** OpenVPN / WireGuard: what a connected client may reach */
+  access?: "home" | "internet"
+  /** OpenVPN */
+  protocol?: "udp" | "tcp"
+  port?: number
+  /** OpenVPN: the clients' network, a.b.c.d/nn */
+  subnet?: string
+  /** PPTP / L2TP: the clients' address pool, as the router gives it */
+  clientIp?: string
+  /** PPTP */
+  netbios?: boolean
+  unencrypted?: boolean
+  /** L2TP: IPsec encryption on, and whether a pre-shared key is set */
+  ipsec?: boolean
+  /** WireGuard */
+  tunnelIp?: string
+  listenPort?: number
+  allowDns?: boolean
+  keepAlive?: number
+  publicKey?: string
+  accounts: VpnAccount[]
+  connections: VpnConnection[]
+  maxAccounts: number
+  maxClients: number
+}
+
+export interface VpnServerInput {
+  type: VpnType
+  name: string
+  access?: "home" | "internet"
+  protocol?: "udp" | "tcp"
+  port?: number
+  subnet?: string
+  clientIp?: string
+  netbios?: boolean
+  unencrypted?: boolean
+  ipsec?: boolean
+  /** L2TP pre-shared key; leave out to keep the current one */
+  psk?: string
+  tunnelIp?: string
+  listenPort?: number
+  allowDns?: boolean
+  keepAlive?: number
+}
+
+export interface VpnAccountInput {
+  username: string
+  /** PPTP / L2TP; leave out when editing to keep the current one */
+  password?: string
+}
+
+/** One VPN the Deco can connect out to (it routes some or all devices through it). */
+export interface VpnClientServer {
+  id: string
+  type: VpnType
+  name: string
+  /** server address (PPTP / L2TP / OpenVPN without a file) or WireGuard endpoint */
+  address: string
+  /** disconnected | connecting | connected | disconnecting */
+  status: string
+  /** PPTP / L2TP / OpenVPN login */
+  username?: string
+  /** PPTP: auto | max | none */
+  encryption?: string
+  /** OpenVPN: the name of the uploaded .ovpn file */
+  filename?: string
+}
+
+export interface VpnClientServerInput {
+  type: VpnType
+  name: string
+  /** PPTP / L2TP */
+  address?: string
+  username?: string
+  /** leave out when editing to keep the current one */
+  password?: string
+  encryption?: "auto" | "max" | "none"
+  psk?: string
+  /** OpenVPN: the .ovpn file's text and name */
+  ovpn?: string
+  filename?: string
+  /** WireGuard: a wg-quick .conf file's text */
+  wgConf?: string
+}
+
+export interface VpnClientSettings {
+  enable: boolean
+  killSwitch: boolean
+  /** the server in use */
+  serverId: string | null
+  /** all devices, or only the ones in `clients` */
+  scope: "all" | "list"
+  clients: string[]
+}
+
+export interface VpnClientUpdate {
+  enable?: boolean
+  killSwitch?: boolean
+  serverId?: string
+  scope?: "all" | "list"
+  add?: string[]
+  remove?: string[]
+}
+
+export interface VpnState {
+  status: "ready" | "needs_account"
+  account?: string
+  /** null when the Deco has no VPN server */
+  server: {
+    /** the address clients connect to */
+    address: string
+    servers: VpnServer[]
+    /** protocols that can still be added */
+    available: VpnType[]
+  } | null
+  /** null when the Deco cannot be a VPN client */
+  client: {
+    settings: VpnClientSettings
+    servers: VpnClientServer[]
+    maxServers: number
+  } | null
+}
+
+// ---- Mesh management ----
+
+/** Room names the Deco app offers, as the router stores them ("custom" = a name of your own). */
+export type DecoRoom =
+  | "living_room" | "bedroom" | "master_bedroom" | "office" | "kitchen" | "hallway" | "study"
+  | "study_room" | "basement" | "garage" | "family_room" | "garden" | "front_door" | "back_yard" | "custom"
+
+export interface RoomUpdate {
+  room: DecoRoom
+  /** the name, when room is "custom" (1–64 characters) */
+  custom?: string
+}
+
+export interface MeshSettings {
+  status: "ready" | "needs_account"
+  account?: string
+  /** new Decos plugged in by cable join on their own; null when this Deco has no such option */
+  wiredAutoAdd: boolean | null
+}
+
+/** How one client uses the mesh. */
+export interface ClientMesh {
+  status: "ready" | "needs_account" | "not_found"
+  account?: string
+  /** moves between Decos on its own; null when this Deco or client has no such switch */
+  roaming: boolean | null
+  /** the Deco it is pinned to (MAC); null = any Deco; undefined = not offered */
+  preferredNode?: string | null
+}
+
+export interface ClientMeshUpdate {
+  roaming?: boolean
+  /** a Deco's MAC, or null for any Deco */
+  preferredNode?: string | null
+}
+
+// ---- Notifications and weekly report ----
+
+export type NotifyChannel = "ntfy" | "telegram" | "webhook"
+
+/** What the dashboard shows: secrets are never sent back, only whether one is saved. */
+export interface NotifySettings {
+  ntfy: { url: string; hasToken: boolean } | null
+  telegram: { chatId: string; hasToken: boolean } | null
+  webhook: { url: string } | null
+  events: { newDevice: boolean; nodeDown: boolean; wanDown: boolean }
+  /** day: 0 = Monday … 6 = Sunday; hour: 0–23 in the server's time zone */
+  report: { enable: boolean; day: number; hour: number }
+  lang: "pt" | "en"
+  /** the server keeps watching with nobody signed in (DECO_PASSWORD is set) */
+  unattended: boolean
+  /** the server's time zone, as the report hour is read in it */
+  timeZone: string
+  lastReport: number | null
+}
+
+/** Absent = unchanged; a channel set to null is removed; token absent/undefined = keep the saved one. */
+export interface NotifyUpdate {
+  ntfy?: { url: string; token?: string | null } | null
+  telegram?: { chatId: string; token?: string } | null
+  webhook?: { url: string } | null
+  events?: Partial<NotifySettings["events"]>
+  report?: Partial<NotifySettings["report"]>
+  lang?: "pt" | "en"
+}
+
+export interface NotifyResult {
+  channel: NotifyChannel
+  ok: boolean
+  error?: string
 }

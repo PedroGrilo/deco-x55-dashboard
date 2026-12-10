@@ -20,6 +20,7 @@ import { ConfirmAction } from "@/components/ConfirmAction"
 import { CopyButton } from "@/components/copy-button"
 import { LabelDialog } from "@/components/LabelDialog"
 import { PageHeader } from "@/components/PageHeader"
+import { ClientMeshSection } from "@/components/Mesh"
 import { ReservationDialog } from "@/components/ReservationDialog"
 import { StatusDot } from "@/components/StatusDot"
 
@@ -539,6 +540,7 @@ export default function ClientsPage() {
                 <Field label={t("clients.connected_to")} value={nodeName(sel.nodeMac)} />
                 <Field label={t("clients.type")} value={clientTypeLabel(t, sel.clientType)} />
                 {sel.routerName && <Field label={t("label.router_name_field")} value={sel.routerName} />}
+                {sel.online && !sel.wired && (data?.nodes.length ?? 0) > 1 && <ClientMeshSection mac={sel.mac} nodes={data!.nodes} />}
               </div>
             </>
           )}

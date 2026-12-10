@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { FirmwareCheckButton, FirmwarePanel } from "@/components/Firmware"
 import { LabelDialog } from "@/components/LabelDialog"
+import { NodeMenu, WiredAddCard } from "@/components/Mesh"
 import { PageHeader } from "@/components/PageHeader"
 import { Spinner } from "@/components/spinner"
 import { StatusDot } from "@/components/StatusDot"
@@ -127,6 +128,7 @@ export default function DevicesPage() {
                     <Pencil className="size-3.5" />
                   </Button>
                   <RebootButton node={n} />
+                  <NodeMenu node={n} />
                 </div>
               </CardHeader>
               <CardContent className="divide-y">
@@ -188,6 +190,7 @@ export default function DevicesPage() {
           ))}
         </div>
       )}
+      {data && <WiredAddCard />}
       {editing && (
         <LabelDialog
           open

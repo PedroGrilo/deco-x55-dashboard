@@ -1,4 +1,5 @@
 import type { Client, LabelUpdate, Overview, SpeedTestResult, SpeedTestState } from "../shared/types.ts"
+import { defaultNotify, type NotifyStore } from "../shared/notify.ts"
 
 // No Node imports: the static demo build runs this in the browser.
 
@@ -31,6 +32,10 @@ export interface RouterData {
   account?: string
   /** speed test results the dashboard has seen (the router only keeps its last one here) */
   speedTests?: SpeedTestResult[]
+  /** alert channels and what to send (see shared/notify.ts) */
+  notify?: NotifyStore
+  /** when the dashboard first read this router's clients: those were already there, not "new" */
+  since?: number
 }
 
 const MAX_SPEED_TESTS = 100
@@ -79,6 +84,35 @@ export class RouterMemory {
     return this.file.router(this.key)
   }
 
+  /** Clients seen for the first time (or after being forgotten) since the last call. */
+  private fresh: Client[] = []
+  takeFresh(): Client[] {
+    return this.fresh.splice(0, this.fresh.length)
+  }
+
+  get notify(): NotifyStore {
+    return this.r.notify ?? defaultNotify()
+  }
+
+  setNotify(s: NotifyStore, lazy = false) {
+    this.r.notify = s
+    this.file.changed(lazy)
+  }
+
+  /** When the remembered list was first filled (older data files: the earliest first sighting). */
+  get since(): number {
+    const r = this.r
+    if (r.since) return r.since
+    const first = Object.values(r.known).map((k) => k.firstSeen)
+    return first.length ? Math.min(...first) : Date.now()
+  }
+
+  /** Every remembered client, for the weekly report. */
+  knownList(): { name: string; firstSeen: number; lastSeen: number }[] {
+    const r = this.r
+    return Object.entries(r.known).map(([mac, k]) => ({ name: r.clients[mac]?.name ?? k.name, firstSeen: k.firstSeen, lastSeen: k.lastSeen }))
+  }
+
   /** Returns a copy of the overview with remembered clients and custom names added. */
   apply(src: Overview): Overview {
     const r = this.r
@@ -86,10 +120,15 @@ export class RouterMemory {
     const o: Overview = { ...src, clients: src.clients.map((c) => ({ ...c })), nodes: src.nodes.map((n) => ({ ...n })) }
 
     let added = false
+    // The very first read fills the list: those are not "new" devices.
+    const hadKnown = Object.keys(r.known).length > 0
     for (const c of o.clients) {
       if (!c.online) continue
       const k = r.known[c.mac]
-      if (!k) added = true
+      if (!k) {
+        added = true
+        if (hadKnown && this.fresh.length < 50) this.fresh.push({ ...c })
+      }
       r.known[c.mac] = {
         name: c.name,
         ip: c.ip,
@@ -102,6 +141,8 @@ export class RouterMemory {
         lastSeen: now,
       }
     }
+
+    if (added && !hadKnown) r.since = now
 
     // Expire clients that have been away for too long, and keep the list bounded.
     const listed = new Set(o.clients.map((c) => c.mac))

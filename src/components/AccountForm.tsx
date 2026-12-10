@@ -13,7 +13,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 export function AccountForm({ initial, error, onDone, onCancel, hint }: { initial?: string; error?: unknown; onDone: () => void; onCancel?: () => void; hint?: string }) {
   const { t } = useI18n()
   const [email, setEmail] = useState(initial ?? "")
-  const save = useRouterMutation((e: string) => api.setAccount(e), ["port-forwarding", "network", "wifi-advanced", "parental", "maintenance"])
+  const save = useRouterMutation((e: string) => api.setAccount(e), ["port-forwarding", "network", "wifi-advanced", "parental", "maintenance", "mesh", "client-mesh", "vpn"])
   const ok = EMAIL.test(email.trim())
 
   return (
